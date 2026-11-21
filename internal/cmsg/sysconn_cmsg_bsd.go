@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
+	"github.com/xtaci/xlib-go/net/netip"
 	"golang.org/x/sys/unix"
 )
 

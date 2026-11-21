@@ -20,24 +20,133 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//go:build !linux
-
 package kcp
 
-func (s *UDPSession) readLoop() {
-	s.readLoopGeneric()
+import (
+	"github.com/pkg/errors"
+	"github.com/xtaci/kcp-go/v5/internal/cmsg"
+	libnetip "github.com/xtaci/xlib-go/net/netip"
+	"github.com/xtaci/xlib-go/net/reuseaddr"
+)
+
+// readLoopGeneric is the standard procedure for reading from a connection
+func (s *UDPSession) readLoopGeneric() {
+	buf := make([]byte, maxPacketSize)
+
+	for {
+		n, remoteAddr, err := s.conn.ReadFrom(buf)
+		if err != nil {
+			s.notifyReadError(errors.WithStack(err))
+			return
+		}
+
+		if s.isClosed() {
+			return
+		}
+
+		if !isValidAddr(remoteAddr) {
+			continue
+		}
+
+		// Ensure the packet comes from the same source.
+		if !isSameAddr(remoteAddr, s.remoteAddr) {
+			DefaultSnmp.increaseInErrs()
+			continue
+		}
+
+		s.dispatch(buf[:n])
+	}
 }
 
-// readLoop receives listener packets without platform-specific batch I/O.
-func (l *Listener) readLoop() {
-	l.readLoopGeneric()
+func (s *UDPSession) readLoopGenericUDP() bool {
+	udpConn, ok := s.conn.(udpConn)
+	if !ok {
+		return false
+	}
+
+	buf := make([]byte, maxPacketSize)
+	for {
+		n, raddr, err := udpConn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			s.notifyReadError(errors.WithStack(err))
+			return true
+		}
+
+		if s.isClosed() {
+			return true
+		}
+
+		remoteAddr := resolveUDPAddr(raddr)
+
+		// Ensure the packet comes from the same source.
+		if !isSameAddr(remoteAddr, s.remoteAddr) {
+			DefaultSnmp.increaseInErrs()
+			continue
+		}
+		s.dispatch(buf[:n])
+	}
 }
 
-func (l *Listener) readLoopUDP() {
-	l.readLoopUDPGeneric()
+// readLoopGeneric is the standard procedure for reading and accepting connections on a listener
+func (l *Listener) readLoopGeneric() {
+	buf := make([]byte, maxPacketSize)
+	for {
+		n, remoteAddr, err := l.conn.ReadFrom(buf)
+		if err != nil {
+			l.notifyReadError(errors.WithStack(err))
+			return
+		}
+
+		if !isValidAddr(remoteAddr) {
+			continue
+		}
+
+		l.dispatch(buf[:n], libnetip.AddrInterface{}, nil, remoteAddr)
+	}
 }
 
-// readLoopUnspecified reads destination control messages without batch I/O.
-func (l *Listener) readLoopUnspecified() {
-	l.readLoopUnspecifiedGeneric()
+// readLoopGenericUDP is the standard procedure for reading and accepting connections on a listener
+func (l *Listener) readLoopGenericUDP() {
+	udpConn := l.conn.(udpConn)
+
+	buf := make([]byte, maxPacketSize)
+	for {
+		n, raddr, err := udpConn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			l.notifyReadError(errors.WithStack(err))
+			return
+		}
+
+		remoteAddr := resolveUDPAddr(raddr)
+		l.dispatch(buf[:n], libnetip.AddrInterface{}, nil, remoteAddr)
+	}
+}
+
+// readLoopGenericUnspecified receives packets and their local destination addresses.
+func (l *Listener) readLoopGenericUnspecified() {
+	udpConn := l.conn.(udpConn)
+
+	buf := make([]byte, maxPacketSize)
+	oob := make([]byte, cmsgPacketSize)
+	for {
+		n, nn, _, raddr, err := udpConn.ReadMsgUDPAddrPort(buf, oob)
+		if err != nil {
+			l.notifyReadError(errors.WithStack(err))
+			return
+		}
+
+		// The destination is required to select the reply source and session key.
+		laddr, err := cmsg.ParseControlMessage(oob[:nn])
+		if err != nil {
+			continue
+		}
+
+		if !isUnicast(laddr.Addr()) {
+			continue
+		}
+
+		localAddr := reuseaddr.ResolveUDPAddr(laddr, l.localPort)
+		remoteAddr := resolveUDPAddr(raddr)
+		l.dispatch(buf[:n], laddr, localAddr, remoteAddr)
+	}
 }

@@ -5,7 +5,7 @@ package cmsg
 import (
 	"syscall"
 
-	"github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
+	"github.com/xtaci/xlib-go/net/netip"
 )
 
 const SupportsControlMessage = false
