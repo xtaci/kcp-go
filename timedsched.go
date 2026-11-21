@@ -28,7 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	libsync "github.com/xtaci/kcp-go/v5/internal/lib/sync"
+	libsync "github.com/xtaci/xlib-go/sync"
 )
 
 // SystemTimedSched is the library-level timed scheduler, shared by all sessions.

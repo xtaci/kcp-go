@@ -27,7 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	libsync "github.com/xtaci/kcp-go/v5/internal/lib/sync"
+	libsync "github.com/xtaci/xlib-go/sync"
 	"golang.org/x/net/ipv4"
 )
 
