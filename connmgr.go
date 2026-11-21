@@ -27,7 +27,7 @@ import (
 	"net/netip"
 
 	"github.com/puzpuzpuz/xsync/v4"
-	libnetip "github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
+	libnetip "github.com/xtaci/xlib-go/net/netip"
 )
 
 // NOTE: We don't use generic because typed connKey() can be inlined calls.

@@ -33,7 +33,7 @@ import (
 	"time"
 
 	"github.com/pion/transport/v5/deadline"
-	libsync "github.com/xtaci/kcp-go/v5/internal/lib/sync"
+	libsync "github.com/xtaci/xlib-go/sync"
 )
 
 type blockingPacketConn struct {
@@ -112,7 +112,6 @@ func TestSenderSetDUP(t *testing.T) {
 				remoteAddr: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1},
 				shutdown:   make(chan struct{}),
 			}
-			s.initPlatform()
 			s.SetDUP(tt.dup)
 
 			buf := defaultBufferPool.Get()[:IKCP_OVERHEAD]
@@ -143,7 +142,6 @@ func TestSenderConcurrentSetDUP(t *testing.T) {
 		remoteAddr: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1},
 		shutdown:   make(chan struct{}),
 	}
-	s.initPlatform()
 
 	const packets = 512
 	for range packets {
@@ -340,7 +338,6 @@ func TestCloseDiscardsDelayedAndQueuedPackets(t *testing.T) {
 	s.writeGate <- struct{}{}
 	s.closeGate <- struct{}{}
 	s.kcp = NewKCP(1, s.output)
-	s.initPlatform()
 	DefaultSnmp.increaseCurrEstab()
 
 	if _, err := s.Write([]byte("delayed data")); err != nil {

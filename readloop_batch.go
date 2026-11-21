@@ -20,8 +20,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//go:build linux
-
 package kcp
 
 import (
@@ -29,7 +27,9 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/xtaci/kcp-go/v5/internal/cmsg"
-	libnetip "github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
+	"github.com/xtaci/xlib-go/net/netio/batch"
+	libnetip "github.com/xtaci/xlib-go/net/netip"
+	"github.com/xtaci/xlib-go/net/reuseaddr"
 	"golang.org/x/net/ipv4"
 )
 
@@ -37,12 +37,11 @@ const (
 	batchSize = 256 // max packets per recvmmsg/sendmmsg call
 )
 
-// readLoop is the optimized Linux read loop, using the recvmmsg syscall to
+// readLoopBatch using the recvmmsg syscall to
 // receive multiple UDP packets in a single system call.
-func (s *UDPSession) readLoop() {
-	if s.platform.batchConn == nil {
-		s.readLoopGeneric()
-		return
+func (s *UDPSession) readLoopBatch() bool {
+	if s.batchConn == nil {
+		return false
 	}
 
 	msgs := make([]ipv4.Message, batchSize)
@@ -51,14 +50,14 @@ func (s *UDPSession) readLoop() {
 	}
 
 	for {
-		count, err := s.platform.batchConn.ReadBatch(msgs, 0)
+		count, err := s.batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			s.notifyReadError(errors.WithStack(err))
-			return
+			break
 		}
 
 		if s.isClosed() {
-			return
+			break
 		}
 
 		for i := range count {
@@ -78,15 +77,15 @@ func (s *UDPSession) readLoop() {
 			s.dispatch(msg.Buffers[0][:msg.N])
 		}
 	}
+	return true
 }
 
-// readLoop is the optimized Linux read loop, using the recvmmsg syscall to
+// readLoopBatch uses the recvmmsg or similar syscall to
 // receive multiple UDP packets in a single system call.
-func (l *Listener) readLoop() {
-	batchConn := newBatchConn(l.conn)
-	if batchConn == nil {
-		l.readLoopGeneric()
-		return
+func (l *Listener) readLoopBatch() bool {
+	batchConn, err := batch.NewPacketConn(l.conn)
+	if err != nil {
+		return false
 	}
 
 	msgs := make([]ipv4.Message, batchSize)
@@ -98,7 +97,7 @@ func (l *Listener) readLoop() {
 		count, err := batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
-			return
+			return true
 		}
 
 		for i := range count {
@@ -113,13 +112,12 @@ func (l *Listener) readLoop() {
 	}
 }
 
-// readLoopUDP is the optimized Linux read loop, using the recvmmsg syscall to
+// readLoopBatchUDP uses the recvmmsg or similar syscall to
 // receive multiple UDP packets in a single system call.
-func (l *Listener) readLoopUDP() {
-	batchConn := newBatchConn(l.conn)
-	if batchConn == nil {
-		l.readLoopUDPGeneric()
-		return
+func (l *Listener) readLoopBatchUDP() bool {
+	batchConn, err := batch.NewPacketConn(l.conn)
+	if err != nil {
+		return false
 	}
 
 	msgs := make([]ipv4.Message, batchSize)
@@ -131,7 +129,7 @@ func (l *Listener) readLoopUDP() {
 		count, err := batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
-			return
+			return true
 		}
 
 		for i := range count {
@@ -147,12 +145,11 @@ func (l *Listener) readLoopUDP() {
 	}
 }
 
-// readLoopUnspecified reads packet destinations in batches using recvmmsg.
-func (l *Listener) readLoopUnspecified() {
-	batchConn := newBatchConn(l.conn)
-	if batchConn == nil {
-		l.readLoopUnspecifiedGeneric()
-		return
+// readLoopBatchUnspecified reads packet destinations in batches using recvmmsg or similar syscalls.
+func (l *Listener) readLoopBatchUnspecified() bool {
+	batchConn, err := batch.NewPacketConn(l.conn)
+	if err != nil {
+		return false
 	}
 
 	msgs := make([]ipv4.Message, batchSize)
@@ -165,7 +162,7 @@ func (l *Listener) readLoopUnspecified() {
 		count, err := batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
-			return
+			return true
 		}
 
 		for i := range count {
@@ -185,7 +182,7 @@ func (l *Listener) readLoopUnspecified() {
 				continue
 			}
 
-			localAddr := cmsg.ResolveUDPAddr(laddr, l.localPort)
+			localAddr := reuseaddr.ResolveUDPAddr(laddr, l.localPort)
 			l.dispatch(msg.Buffers[0][:msg.N], laddr, localAddr, remoteAddr)
 		}
 	}
