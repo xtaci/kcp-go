@@ -23,10 +23,14 @@
 package kcp
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/klauspost/reedsolomon"
 )
 
 func TestShardGroupMarks(t *testing.T) {
@@ -91,6 +95,91 @@ func TestFECDecodeDuplicateShard(t *testing.T) {
 	}
 	for group.Len() > 0 {
 		defaultBufferPool.Put(group.Pop())
+	}
+}
+
+func TestFECDecoderReusesDiscardedShardGroup(t *testing.T) {
+	decoder := newFECDecoder(2, 1)
+	packet := make(fecPacket, fecHeaderSize+2)
+	binary.LittleEndian.PutUint16(packet[4:], typeData)
+
+	decoder.decode(packet)
+	oldGroup := decoder.shardSet[0]
+	binary.LittleEndian.PutUint32(packet, 12)
+	decoder.decode(packet)
+	if _, ok := decoder.shardSet[0]; ok {
+		t.Fatal("old group was not discarded")
+	}
+
+	// Sequence 768 shares its bitmap position with the discarded sequence 0.
+	binary.LittleEndian.PutUint32(packet, 768)
+	decoder.decode(packet)
+	group := decoder.shardSet[256]
+	if group != oldGroup || group.Len() != 1 || !group.Has(768) {
+		t.Fatal("discarded group was not reset and reused")
+	}
+	binary.LittleEndian.PutUint32(packet, 769)
+	decoder.decode(packet)
+	if group.Len() != 0 || group.Has(768) || group.Has(769) {
+		t.Fatal("completed group retained packets or marks")
+	}
+	for _, shard := range decoder.decodeCache {
+		if shard != nil {
+			t.Fatal("completed group retained a decode buffer")
+		}
+	}
+}
+
+type failingFECCodec struct {
+	reedsolomon.Encoder
+}
+
+func (f failingFECCodec) ReconstructData(_ [][]byte) error {
+	return errors.New("injected reconstruction failure")
+}
+
+func TestFECDecoderRecoveryAfterFailure(t *testing.T) {
+	encoder := newFECEncoder(2, 1, 0)
+	decoder := newFECDecoder(2, 1)
+	codec := decoder.codec
+	decoder.codec = failingFECCodec{codec}
+
+	for group := range 2 {
+		var want []byte
+		for i := range 2 {
+			packet := make([]byte, fecPacketHeaderSize+32)
+			for j := fecPacketHeaderSize; j < len(packet); j++ {
+				packet[j] = byte(group + i + j)
+			}
+			parity := encoder.encode(packet, ^uint32(0))
+			if i == 0 {
+				want = append([]byte(nil), packet[fecHeaderSize:]...)
+				continue
+			}
+			decoder.decode(packet)
+			recovered := decoder.decode(parity[0])
+			if group == 0 {
+				if len(recovered) != 0 || decoder.shardSet[0].Len() != 0 {
+					t.Fatal("failed reconstruction retained data or returned shards")
+				}
+				for _, shard := range decoder.decodeCache {
+					if shard != nil {
+						t.Fatal("failed reconstruction retained a decode buffer")
+					}
+				}
+				decoder.codec = codec
+				continue
+			}
+			if len(recovered) != 1 || !bytes.Equal(recovered[0], want) {
+				t.Fatal("recovery after failure returned incorrect data")
+			}
+			for _, shard := range decoder.decodeCache {
+				if shard != nil {
+					t.Fatal("successful reconstruction retained a decode buffer")
+				}
+			}
+			defaultBufferPool.Puts(recovered)
+		}
 	}
 }
 
@@ -363,6 +452,50 @@ func BenchmarkFECDecode(b *testing.B) {
 			binary.LittleEndian.PutUint16(pkt[4:], typeData)
 		}
 		decoder.decode(pkt)
+	}
+}
+
+func BenchmarkFECDecodeGroup(b *testing.B) {
+	const dataShards, parityShards = 10, 3
+	const payloadSize = maxPacketSize
+
+	for _, missing := range []int{0, 2} {
+		name := "NoLoss"
+		if missing != 0 {
+			name = "TwoLost"
+		}
+		b.Run(name, func(b *testing.B) {
+			encoder := newFECEncoder(dataShards, parityShards, 0)
+			decoder := newFECDecoder(dataShards, parityShards)
+			packets := make([]fecPacket, dataShards+parityShards)
+			for i := range dataShards {
+				packets[i] = make(fecPacket, payloadSize)
+				for j := fecPacketHeaderSize; j < payloadSize; j++ {
+					packets[i][j] = byte(i + j)
+				}
+				for j, parity := range encoder.encode(packets[i], ^uint32(0)) {
+					packets[dataShards+j] = append(fecPacket(nil), parity...)
+				}
+			}
+
+			b.ReportAllocs()
+			b.SetBytes(dataShards * payloadSize)
+			var group uint32
+			for b.Loop() {
+				recovered := 0
+				for i := missing; i < dataShards+missing; i++ {
+					pkt := packets[i]
+					binary.LittleEndian.PutUint32(pkt, group*uint32(len(packets))+uint32(i))
+					shards := decoder.decode(pkt)
+					recovered += len(shards)
+					defaultBufferPool.Puts(shards)
+				}
+				if recovered != missing {
+					b.Fatalf("recovered %d shards, want %d", recovered, missing)
+				}
+				group++
+			}
+		})
 	}
 }
 

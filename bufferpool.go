@@ -72,10 +72,3 @@ func (bp *packetBufferPool) Puts(buffers [][]byte) {
 		bp.Put(buf)
 	}
 }
-
-// PutPkts returns some FEC packet buffers to the pool.
-func (bp *packetBufferPool) PutPkts(buffers []fecPacket) {
-	for _, buf := range buffers {
-		bp.Put(buf)
-	}
-}

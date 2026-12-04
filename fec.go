@@ -102,6 +102,12 @@ func (g *shardGroup) Has(sn uint32) bool {
 	return g.marks[(sn>>3)&31]&(byte(1)<<(sn&7)) != 0
 }
 
+func (g *shardGroup) clear() {
+	for g.Len() > 0 {
+		defaultBufferPool.Put(g.Pop())
+	}
+}
+
 // fecDecoder decodes incoming packets.
 // It collects shards grouped by shard ID and attempts Reed-Solomon recovery
 // when enough shards have been received.
@@ -119,6 +125,7 @@ type fecDecoder struct {
 	// caches
 	decodeCache [][]byte
 	flagCache   []bool
+	freeShards  []*shardGroup // cleared groups available for reuse
 
 	// RS decoder
 	codec reedsolomon.Encoder
@@ -151,6 +158,7 @@ func newFECDecoder(dataShards, parityShards int) *fecDecoder {
 	dec.codec = codec
 	dec.decodeCache = make([][]byte, dec.shardSize)
 	dec.flagCache = make([]bool, dec.shardSize)
+	dec.freeShards = make([]*shardGroup, 0, maxShardSets+1)
 	return dec
 }
 
@@ -199,9 +207,7 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 				dec.shardSize = autoDS + autoPS
 				// recycle old shards before creating new shardSet
 				for _, shard := range dec.shardSet {
-					for _, pkt := range shard.elements {
-						defaultBufferPool.Put(pkt)
-					}
+					dec.recycleShard(shard)
 				}
 				dec.shardSet = make(map[uint32]*shardGroup) // empty the shard set
 				codec, err := reedsolomon.New(autoDS, autoPS)
@@ -227,7 +233,16 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 	shardId := dec.getShardId(in.seqid())
 	shard, ok := dec.shardSet[shardId]
 	if !ok {
-		shard = newShardGroup()
+		// Reuse a cleared group and its backing slice before allocating a new one.
+		if n := len(dec.freeShards); n > 0 {
+			shard = dec.freeShards[n-1]
+			dec.freeShards[n-1] = nil
+			dec.freeShards = dec.freeShards[:n-1]
+		} else {
+			shard = newShardGroup()
+			// A group is processed as soon as it holds dataShards packets.
+			shard.elements = make([]fecPacket, 0, dec.dataShards)
+		}
 		dec.shardSet[shardId] = shard
 		DefaultSnmp.increaseFECShardSet()
 	}
@@ -271,11 +286,9 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 		shardsflag[k] = false
 	}
 
-	// pop all shards from the group and fill into the decode cache
-	var pkts []fecPacket
-	for shard.Len() > 0 {
-		pkt := shard.Pop()
-		pkts = append(pkts, pkt)
+	// Keep packets until reconstruction is complete, then empty the group.
+	defer shard.clear()
+	for _, pkt := range shard.elements {
 		seqid := pkt.seqid()
 		shards[seqid%uint32(dec.shardSize)] = pkt.data()
 		shardsflag[seqid%uint32(dec.shardSize)] = true
@@ -286,17 +299,16 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 			maxlen = len(pkt.data())
 		}
 	}
-	defer defaultBufferPool.PutPkts(pkts)
-
 	// case 1: all data shards are present
 	if numDataShard == dec.dataShards {
 		DefaultSnmp.increaseFECFullShardSet()
+		clear(shards)
 		return nil
 	}
 
 	// case 2: some data shards are missing, try to recover
 	// fill '0' into the tail of each shard to make them equal-sized
-	var newBuffers [][]byte
+	recovered := make([][]byte, 0, dec.dataShards-numDataShard)
 	for k := range shards {
 		if shards[k] != nil {
 			dlen := len(shards[k])
@@ -308,7 +320,7 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 		if k < dec.dataShards {
 			// prepare memory for the data recovery
 			shards[k] = defaultBufferPool.Get()[:0]
-			newBuffers = append(newBuffers, shards[k])
+			recovered = append(recovered, shards[k])
 			continue
 		}
 	}
@@ -320,20 +332,31 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 		DefaultSnmp.increaseFECErrs()
 		// recycle new buffers if failed
 		// NOTE: if success, these buffers are returned in 'recovered' and will be recycled by the caller
-		defaultBufferPool.Puts(newBuffers)
+		defaultBufferPool.Puts(recovered)
+		clear(shards)
 		return nil
 	}
 
-	var recovered [][]byte
+	n := 0
 	for k := range shards[:dec.dataShards] {
 		if !shardsflag[k] {
-			recovered = append(recovered, shards[k])
+			recovered[n] = shards[k]
+			n++
 		}
 	}
 
 	// record the number of recovered packets
 	DefaultSnmp.addFECRecovered(len(recovered))
+	clear(shards)
 	return recovered
+}
+
+func (dec *fecDecoder) recycleShard(shard *shardGroup) {
+	shard.clear()
+	// Keep only a bounded number of empty groups for subsequent shard sets.
+	if len(dec.freeShards) < cap(dec.freeShards) {
+		dec.freeShards = append(dec.freeShards, shard)
+	}
 }
 
 // getShardId calculates the shard id based on the sequence id
@@ -347,9 +370,7 @@ func (dec *fecDecoder) discardShards() {
 		// discard shards that are too old
 		if _itimediff(dec.newestShardId*uint32(dec.shardSize), shardId*uint32(dec.shardSize)) > maxShardSets*int32(dec.shardSize) {
 			//println("flushing shard", shardId, "minShardId", dec.minShardId, _itimediff(dec.minShardId, shardId))
-			for _, pkt := range shard.elements {
-				defaultBufferPool.Put(pkt)
-			}
+			dec.recycleShard(shard)
 			delete(dec.shardSet, shardId)
 		}
 	}
