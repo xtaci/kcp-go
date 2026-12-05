@@ -54,6 +54,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net"
+	"net/netip"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -65,8 +66,9 @@ import (
 	"github.com/pkg/errors"
 	"github.com/puzpuzpuz/xsync/v4"
 	"github.com/xtaci/kcp-go/v5/internal/cmsg"
-	libnetip "github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
-	libsync "github.com/xtaci/kcp-go/v5/internal/lib/sync"
+	"github.com/xtaci/xlib-go/net/netio/batch"
+	libnetip "github.com/xtaci/xlib-go/net/netip"
+	libsync "github.com/xtaci/xlib-go/sync"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
@@ -140,11 +142,12 @@ type OOBCallBackType func([]byte)
 type (
 	// UDPSession is a KCP session over UDP.
 	UDPSession struct {
-		conn    net.PacketConn // the underlying packet connection
-		ownConn bool           // true if we created conn internally, false if provided by caller
-		kcp     *KCP           // KCP ARQ protocol
-		l       *Listener      // pointing to the Listener object if it's been accepted by a Listener
-		block   BlockCrypt     // block encryption object
+		conn      net.PacketConn // the underlying packet connection
+		batchConn batch.Conn     // the underlying batch connection, if available
+		ownConn   bool           // true if we created conn internally, false if provided by caller
+		kcp       *KCP           // KCP ARQ protocol
+		l         *Listener      // pointing to the Listener object if it's been accepted by a Listener
+		block     BlockCrypt     // block encryption object
 
 		updateFn func() // s.update, made once so rescheduling does not allocate
 
@@ -187,9 +190,6 @@ type (
 		// the loop when a KCP operation requires another update. The idle check and
 		// Store are performed under mutex; resumeUpdate() uses an atomic compare-and-swap.
 		updaterSuspended atomic.Bool
-
-		// platform-dependent optimizations
-		platform platform
 
 		// ratelimit buckets
 		bucket atomic.Pointer[ratelimit.Bucket]
@@ -241,6 +241,15 @@ func (s *UDPSession) output(buf []byte, size int) {
 	defaultBufferPool.Put(bts)
 }
 
+func (s *UDPSession) initBatchConn() {
+	batchConn, err := batch.NewPacketConn(s.conn)
+	if err != nil {
+		return
+	}
+
+	s.batchConn = batchConn
+}
+
 // newUDPSession creates a new UDP session for a client or server.
 func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn net.PacketConn, ownConn bool, laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr, block BlockCrypt) *UDPSession {
 	sess := new(UDPSession)
@@ -262,14 +271,14 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 	sess.l = l
 	sess.block = block
 	sess.recvbuf = make([]byte, maxPacketSize)
-	sess.initPlatform()
+	sess.initBatchConn()
 
 	sess.readDeadline = deadline.New()
 	sess.writeDeadline = deadline.New()
 
 	// If localAddr not nil, create a control message for sending packets with the specified source address.
 	if localAddr != nil {
-		sess.cmsg = cmsg.AcquireControlMessage(laddr)
+		sess.cmsg = acquireControlMessage(laddr)
 	}
 
 	// Stop pending timers so closed sessions do not retain deadline resources
@@ -1371,7 +1380,8 @@ type (
 	// It can be used for interface assertions to check if a net.Conn is a UDP connection.
 	udpConn interface {
 		SyscallConn() (syscall.RawConn, error)
-		ReadMsgUDP(b, oob []byte) (n, oobn, flags int, addr *net.UDPAddr, err error)
+		ReadFromUDPAddrPort(b []byte) (n int, addr netip.AddrPort, err error)
+		ReadMsgUDPAddrPort(b, oob []byte) (n, oobn, flags int, addr netip.AddrPort, err error)
 		WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (n, oobn int, err error)
 	}
 

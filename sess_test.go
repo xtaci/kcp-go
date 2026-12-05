@@ -48,7 +48,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/puzpuzpuz/xsync/v4"
 	"github.com/xtaci/kcp-go/v5/internal/cmsg"
-	libnetip "github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
+	libnetip "github.com/xtaci/xlib-go/net/netip"
 	"golang.org/x/crypto/pbkdf2"
 )
 
