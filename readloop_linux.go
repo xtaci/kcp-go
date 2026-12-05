@@ -30,6 +30,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/xtaci/kcp-go/v5/internal/cmsg"
 	libnetip "github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
+	"golang.org/x/net/ipv4"
 )
 
 const (
@@ -39,18 +40,18 @@ const (
 // readLoop is the optimized Linux read loop, using the recvmmsg syscall to
 // receive multiple UDP packets in a single system call.
 func (s *UDPSession) readLoop() {
-	reader, err := newBatchReader(s.conn, s.platform.batchConn, false)
-	if err != nil {
-		s.notifyReadError(errors.WithStack(err))
-		return
-	}
-	if reader == nil {
+	if s.platform.batchConn == nil {
 		s.readLoopGeneric()
 		return
 	}
 
+	msgs := make([]ipv4.Message, batchSize)
+	for k := range msgs {
+		msgs[k].Buffers = [][]byte{make([]byte, maxPacketSize)}
+	}
+
 	for {
-		count, err := reader.read()
+		count, err := s.platform.batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			s.notifyReadError(errors.WithStack(err))
 			return
@@ -61,19 +62,20 @@ func (s *UDPSession) readLoop() {
 		}
 
 		for i := range count {
-			addr := reader.addr(i)
-			if !isValidAddr(addr) {
+			msg := &msgs[i]
+
+			if !isValidAddr(msg.Addr) {
 				continue
 			}
 
 			// Ensure the packet comes from the same source.
-			if !isSameAddr(addr, s.remoteAddr) {
+			if !isSameAddr(msg.Addr, s.remoteAddr) {
 				DefaultSnmp.increaseInErrs()
 				continue
 			}
 
 			// The source and packet size have been validated.
-			s.dispatch(reader.packet(i))
+			s.dispatch(msg.Buffers[0][:msg.N])
 		}
 	}
 }
@@ -81,30 +83,32 @@ func (s *UDPSession) readLoop() {
 // readLoop is the optimized Linux read loop, using the recvmmsg syscall to
 // receive multiple UDP packets in a single system call.
 func (l *Listener) readLoop() {
-	reader, err := newBatchReader(l.conn, newBatchConn(l.conn), false)
-	if err != nil {
-		l.notifyReadError(errors.WithStack(err))
-		return
-	}
-	if reader == nil {
+	batchConn := newBatchConn(l.conn)
+	if batchConn == nil {
 		l.readLoopGeneric()
 		return
 	}
 
+	msgs := make([]ipv4.Message, batchSize)
+	for k := range msgs {
+		msgs[k].Buffers = [][]byte{make([]byte, maxPacketSize)}
+	}
+
 	for {
-		count, err := reader.read()
+		count, err := batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return
 		}
 
 		for i := range count {
-			addr := reader.addr(i)
-			if !isValidAddr(addr) {
+			msg := &msgs[i]
+
+			if !isValidAddr(msg.Addr) {
 				continue
 			}
 
-			l.dispatchPacket(reader.packet(i), libnetip.AddrInterface{}, nil, addr, reader.reusableAddr())
+			l.dispatch(msg.Buffers[0][:msg.N], libnetip.AddrInterface{}, nil, msg.Addr)
 		}
 	}
 }
@@ -112,60 +116,67 @@ func (l *Listener) readLoop() {
 // readLoopUDP is the optimized Linux read loop, using the recvmmsg syscall to
 // receive multiple UDP packets in a single system call.
 func (l *Listener) readLoopUDP() {
-	reader, err := newBatchReader(l.conn, newBatchConn(l.conn), false)
-	if err != nil {
-		l.notifyReadError(errors.WithStack(err))
-		return
-	}
-	if reader == nil {
+	batchConn := newBatchConn(l.conn)
+	if batchConn == nil {
 		l.readLoopUDPGeneric()
 		return
 	}
 
+	msgs := make([]ipv4.Message, batchSize)
+	for k := range msgs {
+		msgs[k].Buffers = [][]byte{make([]byte, maxPacketSize)}
+	}
+
 	for {
-		count, err := reader.read()
+		count, err := batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return
 		}
 
 		for i := range count {
-			remoteAddr, ok := reader.addr(i).(*net.UDPAddr)
+			msg := &msgs[i]
+
+			remoteAddr, ok := msg.Addr.(*net.UDPAddr)
 			if !ok || remoteAddr == nil {
 				continue
 			}
 
-			l.dispatchPacket(reader.packet(i), libnetip.AddrInterface{}, nil, remoteAddr, reader.reusableAddr())
+			l.dispatch(msg.Buffers[0][:msg.N], libnetip.AddrInterface{}, nil, remoteAddr)
 		}
 	}
 }
 
 // readLoopUnspecified reads packet destinations in batches using recvmmsg.
 func (l *Listener) readLoopUnspecified() {
-	reader, err := newBatchReader(l.conn, newBatchConn(l.conn), true)
-	if err != nil {
-		l.notifyReadError(errors.WithStack(err))
-		return
-	}
-	if reader == nil {
+	batchConn := newBatchConn(l.conn)
+	if batchConn == nil {
 		l.readLoopUnspecifiedGeneric()
 		return
 	}
 
+	msgs := make([]ipv4.Message, batchSize)
+	for k := range msgs {
+		msgs[k].Buffers = [][]byte{make([]byte, maxPacketSize)}
+		msgs[k].OOB = make([]byte, cmsgPacketSize)
+	}
+
 	for {
-		count, err := reader.read()
+		count, err := batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return
 		}
 
 		for i := range count {
-			remoteAddr, ok := reader.addr(i).(*net.UDPAddr)
+			msg := &msgs[i]
+
+			remoteAddr, ok := msg.Addr.(*net.UDPAddr)
 			if !ok || remoteAddr == nil {
 				continue
 			}
 
-			laddr, err := cmsg.ParseControlMessage(reader.control(i))
+			laddr, err := cmsg.ParseControlMessage(msg.OOB[:msg.NN])
 			if err != nil {
 				continue
 			}
@@ -175,7 +186,7 @@ func (l *Listener) readLoopUnspecified() {
 			}
 
 			localAddr := cmsg.ResolveUDPAddr(laddr, l.localPort)
-			l.dispatch(reader.packet(i), laddr, localAddr, remoteAddr)
+			l.dispatch(msg.Buffers[0][:msg.N], laddr, localAddr, remoteAddr)
 		}
 	}
 }
