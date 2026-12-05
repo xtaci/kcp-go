@@ -60,3 +60,45 @@ jobs:
             export PATH="/tmp/go/bin:$PATH"
             go version
             ${{ matrix.test.command }}
+
+  netbsd:
+    name: NetBSD / ${{ matrix.test.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - name: full
+            command: go test ./...
+          - name: short-race
+            command: go test -short -race ./...
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests in NetBSD VM
+        uses: vmactions/netbsd-vm@v1
+        with:
+          release: "11.1"
+          usesh: true
+          run: |
+            set -eux
+            sysctl -w kern.somaxkva=2147483647
+            sysctl -w kern.sbmax=33554432
+            sysctl -w net.inet.udp.sendspace=16777216
+            sysctl -w net.inet.udp.recvspace=16777216
+            sysctl -w net.inet6.udp6.sendspace=16777216
+            sysctl -w net.inet6.udp6.recvspace=16777216
+            sysctl -w net.inet.tcp.sendbuf_max=16777216
+            sysctl -w net.inet.tcp.recvbuf_max=16777216
+            sysctl -w net.inet.tcp.sendbuf_inc=131072
+            sysctl -w net.inet.tcp.recvbuf_inc=131072
+            sysctl -w net.inet6.tcp6.sendbuf_max=16777216
+            sysctl -w net.inet6.tcp6.recvbuf_max=16777216
+            sysctl -w net.inet.ip.ifq.maxlen=1024
+            sysctl -w net.inet6.ip6.ifq.maxlen=1024
+            sysctl -w kern.mbuf.nmbclusters=250000
+            ftp -o /tmp/go.tar.gz \
+              https://go.dev/dl/go1.26.2.netbsd-amd64.tar.gz
+            tar -C /tmp -xzf /tmp/go.tar.gz
+            export PATH="/tmp/go/bin:$PATH"
+            go version
+            ${{ matrix.test.command }}
