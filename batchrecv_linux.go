@@ -36,27 +36,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// batchReader provides one receive interface for native and x/net batching.
-// x/net creates address objects for each datagram; the native reader keeps
-// recvmmsg batching while reusing address and packet storage to reduce
-// allocations. x/net remains the fallback for control messages, wrapped
-// connections, and architectures that require socketcall.
-//
-// Native addresses are only valid until the next read. A listener must copy
-// an address when creating a session that retains it.
+// batchReader unifies native and x/net batch reception. Native addresses are
+// reusable and must be copied before being retained beyond the next read.
 type batchReader struct {
 	native *udpBatchReader
 	batch  batchConn
 	msgs   []ipv4.Message
 }
 
-// newBatchReader uses conn for native reception and batch for the x/net fallback.
-// withControl requests ancillary data needed by wildcard listeners to identify
-// the local destination; the native reader does not collect it.
-// A nil reader and nil error means the caller must use a non-batched read loop.
 func newBatchReader(conn net.PacketConn, batch batchConn, withControl bool) (*batchReader, error) {
-	// Control messages and wrapped connections use x/net. 386 and s390x also
-	// use x/net because they require socketcall instead of direct recvmmsg.
+	// 386 and s390x require socketcall instead of a direct recvmmsg syscall.
 	if udp, ok := conn.(*net.UDPConn); ok && !withControl && runtime.GOARCH != "386" && runtime.GOARCH != "s390x" {
 		reader, err := newUDPBatchReader(udp)
 		if err != nil {
@@ -84,7 +73,6 @@ func (r *batchReader) read() (int, error) {
 	return r.batch.ReadBatch(r.msgs, 0)
 }
 
-// addr, packet, and control use an index below the count returned by read.
 func (r *batchReader) addr(i int) net.Addr {
 	if r.native != nil {
 		if addr := r.native.addr(i); addr != nil {
@@ -96,7 +84,6 @@ func (r *batchReader) addr(i int) net.Addr {
 }
 
 func (r *batchReader) packet(i int) []byte {
-	// Both implementations reuse packet storage on the next batch read.
 	if r.native != nil {
 		return r.native.packets[i][:r.native.msgs[i].Len]
 	}
@@ -108,7 +95,6 @@ func (r *batchReader) reusableAddr() bool {
 }
 
 func (r *batchReader) control(i int) []byte {
-	// Only call this when withControl was requested.
 	return r.msgs[i].OOB[:r.msgs[i].NN]
 }
 
@@ -132,7 +118,6 @@ func newUDPBatchReader(conn *net.UDPConn) (*udpBatchReader, error) {
 		return nil, err
 	}
 	r := &udpBatchReader{conn: raw}
-	// Reuse the callback as well as the message and address storage.
 	r.readFD = r.receive
 	for i := range r.msgs {
 		r.iovecs[i].Base = &r.packets[i][0]
@@ -145,13 +130,11 @@ func newUDPBatchReader(conn *net.UDPConn) (*udpBatchReader, error) {
 }
 
 func (r *udpBatchReader) read() (int, error) {
-	// recvmmsg overwrites Namelen with the actual address length.
 	for i := range r.msgs {
 		r.msgs[i].Hdr.Namelen = uint32(unsafe.Sizeof(r.addrs[i]))
 	}
 	r.n, r.errno = 0, 0
 	err := r.conn.Read(r.readFD)
-	// The kernel writes through pointers into r while the syscall is running.
 	runtime.KeepAlive(r)
 	if err != nil {
 		return 0, err
@@ -170,7 +153,6 @@ func (r *udpBatchReader) receive(fd uintptr) bool {
 			continue
 		}
 		if errno == syscall.EAGAIN {
-			// RawConn.Read waits for socket readiness before retrying.
 			return false
 		}
 		r.n, r.errno = int(count), errno
@@ -181,7 +163,6 @@ func (r *udpBatchReader) receive(fd uintptr) bool {
 func (r *udpBatchReader) addr(i int) *net.UDPAddr {
 	raw := &r.addrs[i]
 	addr := &r.udpAddr[i]
-	// IP references the reusable sockaddr storage; ports are in network order.
 	switch raw.Addr.Family {
 	case unix.AF_INET:
 		if r.msgs[i].Hdr.Namelen < unix.SizeofSockaddrInet4 {
