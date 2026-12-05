@@ -1397,7 +1397,8 @@ type (
 )
 
 // getConn finds or atomically creates the session for an incoming packet.
-func (l *Listener) getConn(laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr, hasConv bool, conv, sn uint32) (*UDPSession, bool) {
+// reusableAddr indicates that remoteAddr may be overwritten after this call.
+func (l *Listener) getConn(laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr, hasConv bool, conv, sn uint32, reusableAddr bool) (*UDPSession, bool) {
 	sess, loaded := l.sessions.Load(laddr, remoteAddr)
 	if loaded && (!hasConv || conv == sess.kcp.conv) {
 		return sess, false
@@ -1436,6 +1437,10 @@ func (l *Listener) getConn(laddr libnetip.AddrInterface, localAddr, remoteAddr n
 
 		// new session
 		created = true
+		if reusableAddr {
+			addr := remoteAddr.(*net.UDPAddr)
+			remoteAddr = &net.UDPAddr{IP: append(net.IP(nil), addr.IP...), Port: addr.Port, Zone: addr.Zone}
+		}
 		return newUDPSession(conv, l.dataShards, l.parityShards, l, l.conn, false, laddr, localAddr, remoteAddr, l.block), xsync.UpdateOp
 	})
 	return sess, created
@@ -1445,6 +1450,11 @@ func (l *Listener) getConn(laddr libnetip.AddrInterface, localAddr, remoteAddr n
 // It decrypts the packet, demultiplexes by remote address,
 // and dispatches to existing sessions or creates new ones.
 func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr) {
+	l.dispatchPacket(data, laddr, localAddr, remoteAddr, false)
+}
+
+// dispatchPacket copies reusable addresses only when a session retains them.
+func (l *Listener) dispatchPacket(data []byte, laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr, reusableAddr bool) {
 	if !l.shutdown.Add(1) {
 		return
 	}
@@ -1524,7 +1534,7 @@ func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr
 		sn = binary.LittleEndian.Uint32(data[IKCP_SN_OFFSET:])
 	}
 
-	sess, created := l.getConn(laddr, localAddr, remoteAddr, hasConv, conv, sn)
+	sess, created := l.getConn(laddr, localAddr, remoteAddr, hasConv, conv, sn, reusableAddr)
 	if sess == nil {
 		return
 	}

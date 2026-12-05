@@ -126,7 +126,7 @@ For optional packet encryption or FEC, use `ListenWithOptions` and `DialWithOpti
 - The FEC receiver can automatically detect and adapt to the sender's shard counts.
 - Optional packet encryption, including AEAD for packet-level integrity and authentication.
 - SNMP statistics are enabled by default. To disable statistics collection, build with `go build -tags kcp_no_snmp ./...`; in this build, `Snmp` is an empty placeholder and its statistics fields and reporting methods are unavailable.
-- A shared timer scheduler and batched, platform-specific UDP I/O to support many sessions efficiently.
+- A shared timer scheduler and batched, platform-specific UDP I/O to support many sessions efficiently. On Linux, native UDP client sessions and non-wildcard listeners reuse batch receive address storage on supported architectures; other connections retain their existing receive paths.
 - Idle sessions suspend their periodic KCP updates when no outgoing segments remain and the remote window is open. Updates resume on relevant read, write, or incoming packet activity; window probing continues when the remote window is closed. Fewer idle timer wakeups can reduce CPU usage and power consumption, especially with many idle sessions.
 - On Linux, macOS, Windows, FreeBSD, OpenBSD, NetBSD, and DragonFly, wildcard UDP listeners use OS control messages to track each packet's local destination and send replies from that address. Other platforms use generic UDP handling without guaranteed source-address preservation.
 - Designed for high concurrency; capacity depends on workload, configuration, and hardware.
