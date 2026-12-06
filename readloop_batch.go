@@ -83,9 +83,9 @@ func (s *UDPSession) readLoopBatch() bool {
 	return true
 }
 
-// readLoopBatch probes the listener connection directly, independently of the
-// session batch build tags. It returns false only if the probe fails. After a
-// successful probe, read errors are reported to the listener without fallback.
+// readLoopBatch uses the listener's batch connection, which is also shared
+// with accepted sessions for writes. It returns false if batching is
+// unavailable; once started, read errors are reported without fallback.
 func (l *Listener) readLoopBatch() bool {
 	if l.batchConn == nil {
 		return false
@@ -116,7 +116,7 @@ func (l *Listener) readLoopBatch() bool {
 }
 
 // readLoopBatchUDP receives packets from a UDP listener. As in readLoopBatch,
-// only a failed batch probe selects the generic receive loop.
+// an unavailable batch connection selects the generic receive loop.
 func (l *Listener) readLoopBatchUDP() bool {
 	if l.batchConn == nil {
 		return false

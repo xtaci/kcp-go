@@ -9,10 +9,9 @@ import (
 	"github.com/xtaci/xlib-go/net/netio/batch"
 )
 
-// useBatchConn selects the default for session batch connections when neither
+// useBatchConn selects the default for batch connections when neither
 // kcp_mmsg_on nor kcp_mmsg_off is set. This only controls the attempt:
 // newBatchConn still relies on the batch package to accept the connection.
-// Listener receive loops probe batch support independently.
 func useBatchConn() bool {
 	switch runtime.GOOS {
 	case "linux", "android":
@@ -26,8 +25,8 @@ func useBatchConn() bool {
 	}
 }
 
-// newBatchConn returns nil when session batching is disabled or when the batch
-// package rejects the connection. The session then uses per-packet I/O.
+// newBatchConn returns nil when batching is disabled or when the batch package
+// rejects the connection. The read and write loops then use per-packet I/O.
 func newBatchConn(conn net.PacketConn) batch.Conn {
 	if !useBatchConn() {
 		return nil

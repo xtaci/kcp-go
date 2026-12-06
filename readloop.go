@@ -125,7 +125,7 @@ func (s *UDPSession) readLoop() {
 }
 
 // readLoop handles connections without the UDP-specific interface. The batch
-// probe can still accept a connection that implements the batch interface.
+// connection may still be available if the connection implements batch I/O.
 func (l *Listener) readLoop() {
 	if l.readLoopBatch() {
 		return
