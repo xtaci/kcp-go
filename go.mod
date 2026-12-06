@@ -11,7 +11,7 @@ require (
 	github.com/puzpuzpuz/xsync/v4 v4.5.1
 	github.com/stretchr/testify v1.12.1
 	github.com/xtaci/lossyconn v1.1.1
-	github.com/xtaci/xlib-go v1.0.1-0.20261206105014-9b72917b58af
+	github.com/xtaci/xlib-go v1.0.4-0.20261207125330-c6652696a774
 	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
