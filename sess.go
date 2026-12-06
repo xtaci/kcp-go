@@ -262,9 +262,6 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 	sess.l = l
 	sess.block = block
 	sess.recvbuf = make([]byte, maxPacketSize)
-	// Clients use this connection for reads and writes. Accepted sessions share
-	// the listener's socket for writes; the listener owns the receive loop.
-	sess.batchConn = newBatchConn(conn)
 
 	sess.readDeadline = deadline.New()
 	sess.writeDeadline = deadline.New()
@@ -305,14 +302,20 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 		panic("Overhead too large")
 	}
 
-	if sess.l == nil { // it's a client connection
+	switch sess.l {
+	case nil:
+		// it's a client connection
+		sess.batchConn = newBatchConn(conn)
+		DefaultSnmp.increaseActiveOpens()
+
 		if pp, ok := conn.(PacketPusher); ok {
 			pp.SetPacketReceiver(sess.pushedPacket)
-		} else {
-			go sess.readLoop()
+			break
 		}
-		DefaultSnmp.increaseActiveOpens()
-	} else {
+		go sess.readLoop()
+	default:
+		// it's a accepted connection
+		sess.batchConn = l.batchConn
 		DefaultSnmp.increasePassiveOpens()
 	}
 
@@ -1384,8 +1387,9 @@ type (
 		dataShards   int            // number of FEC data shards
 		parityShards int            // number of FEC parity shards
 		conn         net.PacketConn // the underlying packet connection
-		localPort    uint16         // the local UDP port, if applicable
-		ownConn      bool           // true if we created conn internally, false if provided by caller
+		batchConn    batch.Conn
+		localPort    uint16 // the local UDP port, if applicable
+		ownConn      bool   // true if we created conn internally, false if provided by caller
 
 		sessions connManagerImpl // all sessions accepted by this Listener
 		acceptCh chan *UDPSession
@@ -1784,6 +1788,7 @@ func ServeConn(block BlockCrypt, dataShards, parityShards int, conn net.PacketCo
 func serveConn(block BlockCrypt, dataShards, parityShards int, conn net.PacketConn, ownConn bool) (*Listener, error) {
 	l := new(Listener)
 	l.conn = conn
+	l.batchConn = newBatchConn(conn)
 	l.ownConn = ownConn
 	l.acceptCh = make(chan *UDPSession, acceptBacklog)
 	l.shutdown = libsync.NewQuit()
