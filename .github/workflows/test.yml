@@ -56,6 +56,21 @@ jobs:
       - name: Test batch selection and wildcard replies
         run: go test -race -count=1 -tags "${{ matrix.mode.tags }}" -run '^(TestBatchBuildTag|TestWildcardListenerReplySource)$' .
 
+  macos-batch:
+    name: macOS batch
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run tests
+        shell: bash
+        run: go test -tags experimental_darwin_mmsg ./...
+
   freebsd:
     name: FreeBSD / ${{ matrix.test.name }}
     runs-on: ubuntu-latest
@@ -92,6 +107,8 @@ jobs:
         test:
           - name: full
             command: go test ./...
+          - name: batch
+            command: go test -tags kcp_mmsg_on ./...
           - name: short-race
             command: go test -short -race ./...
     steps:
@@ -102,7 +119,7 @@ jobs:
           release: "11.1"
           usesh: true
           run: |
-            set -eux
+            set -eu
             sysctl -w kern.somaxkva=2147483647
             sysctl -w kern.sbmax=33554432
             sysctl -w net.inet.udp.sendspace=16777216
@@ -125,25 +142,34 @@ jobs:
             go version
             ${{ matrix.test.command }}
 
-  experimental:
-    name: Experimental / ${{ matrix.os }} / ${{ matrix.test.name }}
-    runs-on: ${{ matrix.os }}
+  openbsd:
+    name: OpenBSD / ${{ matrix.test.name }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - macos-latest
         test:
           - name: full
-            command: go test -tags experimental_darwin_mmsg ./...
-          - name: short-race
-            command: go test -tags experimental_darwin_mmsg -short -race ./...
+            command: go test ./...
+          - name: batch
+            command: go test -tags kcp_mmsg_on ./...
+          # OpenBSD does not support the race detector
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Run tests in OpenBSD VM
+        uses: vmactions/openbsd-vm@v1
         with:
-          go-version-file: go.mod
-          cache: true
-      - name: Run tests
-        shell: bash
-        run: ${{ matrix.test.command }}
+          release: "8.0"
+          usesh: true
+          run: |
+            set -eu
+            sysctl -w net.inet.udp.sendspace=2097152
+            sysctl -w net.inet.udp.recvspace=2097152
+            sysctl -w kern.maxclusters=262144
+            ulimit -n 65536
+            ftp -o /tmp/go.tar.gz \
+              https://go.dev/dl/go1.26.2.openbsd-amd64.tar.gz
+            tar -C /tmp -xzf /tmp/go.tar.gz
+            export PATH="/tmp/go/bin:$PATH"
+            go version
+            ${{ matrix.test.command }}
