@@ -262,6 +262,8 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 	sess.l = l
 	sess.block = block
 	sess.recvbuf = make([]byte, maxPacketSize)
+	// Clients use this connection for reads and writes. Accepted sessions share
+	// the listener's socket for writes; the listener owns the receive loop.
 	sess.batchConn = newBatchConn(conn)
 
 	sess.readDeadline = deadline.New()
