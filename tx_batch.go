@@ -27,8 +27,9 @@ import (
 	"golang.org/x/net/ipv4"
 )
 
-// txBatch is the optimized transmit path, using the sendmmsg syscall to send
-// multiple UDP packets in a single system call.
+// txBatch sends multiple packets per call when a batch connection exists
+// (using sendmmsg on Linux). It returns false only when batching is unavailable;
+// write errors are reported rather than retried through the generic path.
 func (s *UDPSession) txBatch(txqueue []ipv4.Message) bool {
 	if s.batchConn == nil {
 		return false
@@ -43,6 +44,8 @@ func (s *UDPSession) txBatch(txqueue []ipv4.Message) bool {
 			break
 		}
 
+		// A successful batch may send only a prefix; count that prefix and retry
+		// the remaining messages without sending the completed packets again.
 		for k := range txqueue[:n] {
 			nbytes += len(txqueue[k].Buffers[0])
 		}

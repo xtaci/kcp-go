@@ -109,6 +109,9 @@ func isSameUDPAddr(a, b *net.UDPAddr) bool {
 	return true
 }
 
+// readLoop chooses one receive loop for the lifetime of the client session.
+// Batch and AddrPort paths return false only when unavailable; once a loop
+// starts, read errors are reported rather than falling through to another.
 func (s *UDPSession) readLoop() {
 	if s.readLoopBatch() {
 		return
@@ -121,6 +124,8 @@ func (s *UDPSession) readLoop() {
 	s.readLoopGeneric()
 }
 
+// readLoop handles connections without the UDP-specific interface. The batch
+// probe can still accept a connection that implements the batch interface.
 func (l *Listener) readLoop() {
 	if l.readLoopBatch() {
 		return
@@ -129,6 +134,7 @@ func (l *Listener) readLoop() {
 	l.readLoopGeneric()
 }
 
+// readLoopUDP handles a UDP listener without destination control messages.
 func (l *Listener) readLoopUDP() {
 	if l.readLoopBatchUDP() {
 		return
@@ -137,6 +143,8 @@ func (l *Listener) readLoopUDP() {
 	l.readLoopGenericUDP()
 }
 
+// readLoopUnspecified handles wildcard listeners that need destination
+// control messages to distinguish local addresses and choose reply sources.
 func (l *Listener) readLoopUnspecified() {
 	if l.readLoopBatchUnspecified() {
 		return

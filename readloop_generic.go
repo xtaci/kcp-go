@@ -58,6 +58,9 @@ func (s *UDPSession) readLoopGeneric() {
 	}
 }
 
+// readLoopGenericUDP reads one datagram at a time and can reuse addresses when
+// the connection supports AddrPort reads. False means the connection does not
+// support them; true means this loop handled the connection, including errors.
 func (s *UDPSession) readLoopGenericUDP() bool {
 	udpConn, ok := s.conn.(udpConn)
 	if !ok {
@@ -105,7 +108,8 @@ func (l *Listener) readLoopGeneric() {
 	}
 }
 
-// readLoopGenericUDP is the standard procedure for reading and accepting connections on a listener
+// readLoopGenericUDP reads individual datagrams and reuses remote addresses
+// before dispatching them to the listener's session manager.
 func (l *Listener) readLoopGenericUDP() {
 	udpConn := l.conn.(udpConn)
 

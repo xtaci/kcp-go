@@ -37,13 +37,16 @@ const (
 	batchSize = 256 // max packets per recvmmsg/sendmmsg call
 )
 
-// readLoopBatch using the recvmmsg syscall to
-// receive multiple UDP packets in a single system call.
+// readLoopBatch receives multiple packets per call when a session batch
+// connection is available (using recvmmsg on Linux). It returns false only if
+// batching was not started; read errors do not trigger fallback.
 func (s *UDPSession) readLoopBatch() bool {
 	if s.batchConn == nil {
 		return false
 	}
 
+	// Allocate the message descriptors and packet buffers once, then reuse them
+	// for each batch instead of allocating a buffer for every datagram.
 	msgs := make([]ipv4.Message, batchSize)
 	for k := range msgs {
 		msgs[k].Buffers = [][]byte{make([]byte, maxPacketSize)}
@@ -60,6 +63,7 @@ func (s *UDPSession) readLoopBatch() bool {
 			break
 		}
 
+		// ReadBatch updates only the first count messages.
 		for i := range count {
 			msg := &msgs[i]
 
@@ -80,8 +84,9 @@ func (s *UDPSession) readLoopBatch() bool {
 	return true
 }
 
-// readLoopBatch uses the recvmmsg or similar syscall to
-// receive multiple UDP packets in a single system call.
+// readLoopBatch probes the listener connection directly, independently of the
+// session batch build tags. It returns false only if the probe fails. After a
+// successful probe, read errors are reported to the listener without fallback.
 func (l *Listener) readLoopBatch() bool {
 	batchConn, err := batch.NewPacketConn(l.conn)
 	if err != nil {
@@ -112,8 +117,8 @@ func (l *Listener) readLoopBatch() bool {
 	}
 }
 
-// readLoopBatchUDP uses the recvmmsg or similar syscall to
-// receive multiple UDP packets in a single system call.
+// readLoopBatchUDP receives packets from a UDP listener. As in readLoopBatch,
+// only a failed batch probe selects the generic receive loop.
 func (l *Listener) readLoopBatchUDP() bool {
 	batchConn, err := batch.NewPacketConn(l.conn)
 	if err != nil {
@@ -145,13 +150,17 @@ func (l *Listener) readLoopBatchUDP() bool {
 	}
 }
 
-// readLoopBatchUnspecified reads packet destinations in batches using recvmmsg or similar syscalls.
+// readLoopBatchUnspecified also reads destination control messages for a
+// wildcard listener. The destination and interface are part of the session
+// key and determine the source address used for replies.
 func (l *Listener) readLoopBatchUnspecified() bool {
 	batchConn, err := batch.NewPacketConn(l.conn)
 	if err != nil {
 		return false
 	}
 
+	// Each datagram needs its own control-message buffer as well as payload
+	// storage; both are reused on subsequent reads.
 	msgs := make([]ipv4.Message, batchSize)
 	for k := range msgs {
 		msgs[k].Buffers = [][]byte{make([]byte, maxPacketSize)}
@@ -173,6 +182,8 @@ func (l *Listener) readLoopBatchUnspecified() bool {
 				continue
 			}
 
+			// A missing or invalid destination cannot safely select a session
+			// or reply source, so drop the packet rather than guess.
 			laddr, err := cmsg.ParseControlMessage(msg.OOB[:msg.NN])
 			if err != nil {
 				continue
