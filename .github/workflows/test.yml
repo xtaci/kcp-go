@@ -102,3 +102,26 @@ jobs:
             export PATH="/tmp/go/bin:$PATH"
             go version
             ${{ matrix.test.command }}
+
+  experimental:
+    name: Experimental / ${{ matrix.os }} / ${{ matrix.test.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+        test:
+          - name: full
+            command: go test -tags experimental_darwin_mmsg ./...
+          - name: short-race
+            command: go test -tags experimental_darwin_mmsg -short -race ./...
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run tests
+        shell: bash
+        run: ${{ matrix.test.command }}
