@@ -315,6 +315,8 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 		go sess.readLoop()
 	default:
 		// it's a accepted connection
+		// The listener reads and accepted sessions write through this shared
+		// batch connection, using the same build-tag and platform selection.
 		sess.batchConn = l.batchConn
 		DefaultSnmp.increasePassiveOpens()
 	}
