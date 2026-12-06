@@ -27,7 +27,6 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/xtaci/kcp-go/v5/internal/cmsg"
-	"github.com/xtaci/xlib-go/net/netio/batch"
 	libnetip "github.com/xtaci/xlib-go/net/netip"
 	"github.com/xtaci/xlib-go/net/reuseaddr"
 	"golang.org/x/net/ipv4"
@@ -88,8 +87,7 @@ func (s *UDPSession) readLoopBatch() bool {
 // session batch build tags. It returns false only if the probe fails. After a
 // successful probe, read errors are reported to the listener without fallback.
 func (l *Listener) readLoopBatch() bool {
-	batchConn, err := batch.NewPacketConn(l.conn)
-	if err != nil {
+	if l.batchConn == nil {
 		return false
 	}
 
@@ -99,7 +97,7 @@ func (l *Listener) readLoopBatch() bool {
 	}
 
 	for {
-		count, err := batchConn.ReadBatch(msgs, 0)
+		count, err := l.batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return true
@@ -120,8 +118,7 @@ func (l *Listener) readLoopBatch() bool {
 // readLoopBatchUDP receives packets from a UDP listener. As in readLoopBatch,
 // only a failed batch probe selects the generic receive loop.
 func (l *Listener) readLoopBatchUDP() bool {
-	batchConn, err := batch.NewPacketConn(l.conn)
-	if err != nil {
+	if l.batchConn == nil {
 		return false
 	}
 
@@ -131,7 +128,7 @@ func (l *Listener) readLoopBatchUDP() bool {
 	}
 
 	for {
-		count, err := batchConn.ReadBatch(msgs, 0)
+		count, err := l.batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return true
@@ -154,8 +151,7 @@ func (l *Listener) readLoopBatchUDP() bool {
 // wildcard listener. The destination and interface are part of the session
 // key and determine the source address used for replies.
 func (l *Listener) readLoopBatchUnspecified() bool {
-	batchConn, err := batch.NewPacketConn(l.conn)
-	if err != nil {
+	if l.batchConn == nil {
 		return false
 	}
 
@@ -168,7 +164,7 @@ func (l *Listener) readLoopBatchUnspecified() bool {
 	}
 
 	for {
-		count, err := batchConn.ReadBatch(msgs, 0)
+		count, err := l.batchConn.ReadBatch(msgs, 0)
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return true
