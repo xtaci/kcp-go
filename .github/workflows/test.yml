@@ -34,6 +34,28 @@ jobs:
         shell: bash
         run: ${{ matrix.test.command }}
 
+  linux-batch:
+    name: Linux batch / ${{ matrix.mode.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode:
+          - name: default
+            tags: ""
+          - name: "on"
+            tags: kcp_mmsg_on
+          - name: "off"
+            tags: kcp_mmsg_off
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test batch selection and wildcard replies
+        run: go test -race -count=1 -tags "${{ matrix.mode.tags }}" -run '^(TestBatchBuildTag|TestWildcardListenerReplySource)$' .
+
   freebsd:
     name: FreeBSD / ${{ matrix.test.name }}
     runs-on: ubuntu-latest
