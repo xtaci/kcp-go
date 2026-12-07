@@ -271,8 +271,7 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 		sess.cmsg = acquireControlMessage(laddr)
 	}
 
-	// Stop pending timers so closed sessions do not retain deadline resources
-	// until their deadlines expire.
+	// Stop pending timers if the session becomes unreachable without being closed.
 	runtime.AddCleanup(sess, freeDeadline, sess.readDeadline)
 	runtime.AddCleanup(sess, freeDeadline, sess.writeDeadline)
 
@@ -619,6 +618,8 @@ func (s *UDPSession) isClosed() bool {
 // doClose stops producers and senders, then discards queued packets.
 func (s *UDPSession) doClose() {
 	close(s.shutdown)
+	freeDeadline(s.readDeadline)
+	freeDeadline(s.writeDeadline)
 
 	// A producer may have checked the close signal while holding this mutex
 	// before shutdown began, and may still enqueue packets. Acquiring the mutex
@@ -648,8 +649,8 @@ func (s *UDPSession) release() error {
 	return nil
 }
 
-// Close discards unsent data and closes the connection without waiting for
-// acknowledgments. It waits for active send processing to finish.
+// Close discards unsent data, clears deadlines, and closes the connection
+// without waiting for acknowledgments. It waits for active send processing.
 func (s *UDPSession) Close() error {
 	if s.l != nil {
 		// notify the listener that this session is closed
@@ -1687,12 +1688,13 @@ func (l *Listener) isClosed() bool {
 	}
 }
 
-// Close stops listening on the UDP address and closes the socket if the
-// Listener owns it.
+// Close stops listening, clears the accept deadline, and closes the socket if
+// the Listener owns it.
 func (l *Listener) Close() error {
 	if !l.shutdown.Wait() {
 		return errors.WithStack(io.ErrClosedPipe)
 	}
+	freeDeadline(l.acceptDeadline)
 
 closeUnaccepted:
 	for {
@@ -1801,7 +1803,7 @@ func serveConn(block BlockCrypt, dataShards, parityShards int, conn net.PacketCo
 
 	l.acceptDeadline = deadline.New()
 
-	// Stop the Accept deadline timer when the listener is closed.
+	// Stop the Accept deadline timer if the listener becomes unreachable.
 	runtime.AddCleanup(l, freeDeadline, l.acceptDeadline)
 
 	if pp, ok := conn.(PacketPusher); ok {

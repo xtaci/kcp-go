@@ -36,12 +36,10 @@ import (
 	mrand "math/rand"
 	"net"
 	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-	"weak"
 
 	"github.com/juju/ratelimit"
 	"github.com/pion/transport/v5/deadline"
@@ -699,61 +697,63 @@ func TestWriteDeadlineExpiresWhileWaitingForWriteGate(t *testing.T) {
 	}
 }
 
-func waitForDeadlineCollection(t *testing.T, deadlines ...weak.Pointer[deadline.Deadline]) {
-	t.Helper()
-
-	timeout := time.NewTimer(5 * time.Second)
-	defer timeout.Stop()
-	retry := time.NewTicker(10 * time.Millisecond)
-	defer retry.Stop()
-
-	for {
-		runtime.GC()
-
-		collected := true
-		for _, d := range deadlines {
-			if d.Value() != nil {
-				collected = false
-				break
-			}
-		}
-		if collected {
-			return
-		}
-
-		select {
-		case <-timeout.C:
-			t.Fatal("deadline objects remained reachable after GC")
-		case <-retry.C:
-		}
-	}
-}
-
 func TestCloseStopsSessionDeadlineTimers(t *testing.T) {
 	s, err := DialWithOptions("127.0.0.1:9", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
 	if err := s.SetReadDeadline(time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	rd := weak.Make(s.readDeadline)
 	if err := s.SetWriteDeadline(time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	wd := weak.Make(s.writeDeadline)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s = nil
-
-	waitForDeadlineCollection(t, rd, wd)
-
-	if rd.Value() != nil {
-		t.Fatal("read deadline reachable after object unreachable")
+	if got, ok := s.readDeadline.Deadline(); ok {
+		t.Fatalf("read deadline after Close = %v, want none", got)
 	}
-	if wd.Value() != nil {
-		t.Fatal("write deadline reachable after object unreachable")
+	if got, ok := s.writeDeadline.Deadline(); ok {
+		t.Fatalf("write deadline after Close = %v, want none", got)
+	}
+}
+
+func TestCloseStopsAcceptedSessionDeadlineTimers(t *testing.T) {
+	l, err := ListenWithOptions("127.0.0.1:0", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	client, err := DialWithOptions(l.Addr().String(), nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := l.AcceptKCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SetDeadline(time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.readDeadline.Deadline(); ok {
+		t.Fatalf("read deadline after Close = %v, want none", got)
+	}
+	if got, ok := s.writeDeadline.Deadline(); ok {
+		t.Fatalf("write deadline after Close = %v, want none", got)
 	}
 }
 
@@ -762,19 +762,15 @@ func TestCloseStopsListenerDeadlineTimer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer l.Close()
 	if err := l.SetReadDeadline(time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	deadline := weak.Make(l.acceptDeadline)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	l = nil
-
-	waitForDeadlineCollection(t, deadline)
-
-	if deadline.Value() != nil {
-		t.Fatal("accept deadline reachable after object unreachable")
+	if got, ok := l.acceptDeadline.Deadline(); ok {
+		t.Fatalf("accept deadline after Close = %v, want none", got)
 	}
 }
 
