@@ -1105,17 +1105,21 @@ func completePulsePeriodForSamples(samples []pulse, bit bool) int {
 }
 
 // TestFECDecoderAutoTunesConfigurationMatrix checks reconfiguration across
-// shard counts and injected loss and duplicate scenarios.
+// shard counts and fixed and randomized packet anomalies.
 func TestFECDecoderAutoTunesConfigurationMatrix(t *testing.T) {
 	scenarios := []struct {
-		name      string
-		missing   bool
-		duplicate bool
+		name       string
+		missing    bool
+		duplicate  bool
+		randomSeed int64
 	}{
 		{name: "clean"},
 		{name: "duplicate_data", duplicate: true},
 		{name: "missing_shard", missing: true},
 		{name: "missing_and_duplicate", missing: true, duplicate: true},
+		{name: "randomized_1", randomSeed: 1},
+		{name: "randomized_2", randomSeed: 2},
+		{name: "randomized_3", randomSeed: 3},
 	}
 	configurations := make([]struct {
 		dataShards   int
@@ -1170,6 +1174,30 @@ func TestFECDecoderAutoTunesConfigurationMatrix(t *testing.T) {
 						logAutoTunePattern(t, &decoder.autoTune)
 					})
 
+					if scenario.randomSeed != 0 {
+						seed := scenario.randomSeed*100000 + int64(tc.dataShards*257+tc.parityShards)
+						feedRandomFECGroup(t, encoder, decoder, seed)
+						logAutoTunePattern(t, &decoder.autoTune)
+
+						// Allow the anomalous samples to leave the window, then
+						// require the correct configuration for two clean groups.
+						maxGroups := (maxAutoTuneSamples+encoder.shardSize-1)/encoder.shardSize + 3
+						consecutive := 0
+						for range maxGroups {
+							feedFECGroup(t, encoder, decoder, -1)
+							if decoder.dataShards == tc.dataShards && decoder.parityShards == tc.parityShards {
+								consecutive++
+								if consecutive == 2 {
+									return
+								}
+							} else {
+								consecutive = 0
+							}
+						}
+						t.Fatalf("seed %d: auto-tuned to %d data/%d parity, want %d data/%d parity after %d clean groups",
+							seed, decoder.dataShards, decoder.parityShards, tc.dataShards, tc.parityShards, maxGroups)
+					}
+
 					dropDataShard, dropParityShard, duplicateDataShard := -1, -1, -1
 					if scenario.missing {
 						if tc.dataShards > 1 {
@@ -1205,6 +1233,46 @@ func TestFECDecoderAutoTunesConfigurationMatrix(t *testing.T) {
 				},
 			)
 		}
+	}
+}
+
+// feedRandomFECGroup applies reproducible loss, duplication, and reordering.
+func feedRandomFECGroup(t *testing.T, encoder *fecEncoder, decoder *fecDecoder, seed int64) {
+	t.Helper()
+	rng := rand.New(rand.NewSource(seed))
+	encoder.tsLatestPacket = time.Now().UnixMilli()
+	packets := make([]fecPacket, 0, encoder.shardSize)
+	for range encoder.dataShards {
+		packet := make(fecPacket, fecPacketHeaderSize+32)
+		parity := encoder.encode(packet, ^uint32(0))
+		packets = append(packets, packet)
+		for _, shard := range parity {
+			packets = append(packets, append(fecPacket(nil), shard...))
+		}
+	}
+
+	indices := rng.Perm(len(packets))
+	dropCount := 1 + rng.Intn(min(3, len(packets)-1))
+	dropped := indices[:dropCount]
+	survivors := indices[dropCount:]
+	deliver := make([]fecPacket, 0, len(survivors)+2)
+	for _, index := range survivors {
+		deliver = append(deliver, packets[index])
+	}
+	duplicates := make([]int, 1+rng.Intn(2))
+	for i := range duplicates {
+		index := survivors[rng.Intn(len(survivors))]
+		duplicates[i] = index
+		deliver = append(deliver, packets[index])
+	}
+	rng.Shuffle(len(deliver), func(i, j int) { deliver[i], deliver[j] = deliver[j], deliver[i] })
+	order := make([]uint32, min(len(deliver), 12))
+	for i := range order {
+		order[i] = deliver[i].seqid()
+	}
+	t.Logf("seed %d: dropped indices %v, duplicate indices %v, first delivery sequences %v", seed, dropped, duplicates, order)
+	for _, packet := range deliver {
+		recycleRecoveredShards(decoder.decode(packet))
 	}
 }
 
