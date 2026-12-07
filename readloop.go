@@ -27,7 +27,7 @@ import (
 	"net"
 
 	"github.com/pkg/errors"
-	liberrros "github.com/xtaci/xlib-go/net/errors"
+	liberrors "github.com/xtaci/xlib-go/net/errors"
 	libnetip "github.com/xtaci/xlib-go/net/netip"
 )
 
@@ -177,7 +177,7 @@ type PacketPusher interface {
 
 // pushedPacket is the PacketPusher callback of a client session.
 func (s *UDPSession) pushedPacket(b []byte, remoteAddr net.Addr, err error) {
-	if liberrros.ReadRetryable(err) {
+	if liberrors.ReadRetryable(err) {
 		// Retryable errors are ignored, as the pusher will continue to call back.
 		// For example, [windows.WSAEMSGSIZE] is returned when a packet is larger than the receive buffer.
 		return
@@ -205,7 +205,7 @@ func (s *UDPSession) pushedPacket(b []byte, remoteAddr net.Addr, err error) {
 
 // pushedPacket is the PacketPusher callback of a Listener.
 func (l *Listener) pushedPacket(b []byte, remoteAddr net.Addr, err error) {
-	if liberrros.ReadRetryable(err) {
+	if liberrors.ReadRetryable(err) {
 		// Retryable errors are ignored, as the pusher will continue to call back.
 		// For example, [windows.WSAEMSGSIZE] is returned when a packet is larger than the receive buffer.
 		return
