@@ -25,6 +25,7 @@ package kcp
 import (
 	"github.com/pkg/errors"
 	"github.com/xtaci/kcp-go/v5/internal/cmsg"
+	liberrros "github.com/xtaci/xlib-go/net/errors"
 	libnetip "github.com/xtaci/xlib-go/net/netip"
 	"github.com/xtaci/xlib-go/net/reuseaddr"
 )
@@ -35,6 +36,11 @@ func (s *UDPSession) readLoopGeneric() {
 
 	for {
 		n, remoteAddr, err := s.conn.ReadFrom(buf)
+		if liberrros.ReadRetryable(err) {
+			// Retryable errors are ignored, as the readLoop will continue.
+			// For example, [windows.WSAEMSGSIZE] is returned when a packet is larger than the receive buffer.
+			continue
+		}
 		if err != nil {
 			s.notifyReadError(errors.WithStack(err))
 			return
@@ -70,6 +76,11 @@ func (s *UDPSession) readLoopGenericUDP() bool {
 	buf := make([]byte, maxPacketSize)
 	for {
 		n, raddr, err := udpConn.ReadFromUDPAddrPort(buf)
+		if liberrros.ReadRetryable(err) {
+			// Retryable errors are ignored, as the readLoop will continue.
+			// For example, [windows.WSAEMSGSIZE] is returned when a packet is larger than the receive buffer.
+			continue
+		}
 		if err != nil {
 			s.notifyReadError(errors.WithStack(err))
 			return true
@@ -95,6 +106,11 @@ func (l *Listener) readLoopGeneric() {
 	buf := make([]byte, maxPacketSize)
 	for {
 		n, remoteAddr, err := l.conn.ReadFrom(buf)
+		if liberrros.ReadRetryable(err) {
+			// Retryable errors are ignored, as the readLoop will continue.
+			// For example, [windows.WSAEMSGSIZE] is returned when a packet is larger than the receive buffer.
+			continue
+		}
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return
@@ -116,6 +132,11 @@ func (l *Listener) readLoopGenericUDP() {
 	buf := make([]byte, maxPacketSize)
 	for {
 		n, raddr, err := udpConn.ReadFromUDPAddrPort(buf)
+		if liberrros.ReadRetryable(err) {
+			// Retryable errors are ignored, as the readLoop will continue.
+			// For example, [windows.WSAEMSGSIZE] is returned when a packet is larger than the receive buffer.
+			continue
+		}
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return
@@ -134,6 +155,11 @@ func (l *Listener) readLoopGenericUnspecified() {
 	oob := make([]byte, cmsgPacketSize)
 	for {
 		n, nn, _, raddr, err := udpConn.ReadMsgUDPAddrPort(buf, oob)
+		if liberrros.ReadRetryable(err) {
+			// Retryable errors are ignored, as the readLoop will continue.
+			// For example, [windows.WSAEMSGSIZE] is returned when a packet is larger than the receive buffer.
+			continue
+		}
 		if err != nil {
 			l.notifyReadError(errors.WithStack(err))
 			return
