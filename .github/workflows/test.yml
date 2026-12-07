@@ -33,6 +33,9 @@ jobs:
       - name: Run tests
         shell: bash
         run: ${{ matrix.test.command }}
+      - name: Test debug logging with race detector
+        if: matrix.os == 'ubuntu-latest' && matrix.test.name == 'short-race'
+        run: go test -race -tags debug -run '^TestSetLoggerConcurrentWithKCPTrace$' .
 
   linux-batch:
     name: Linux batch / ${{ matrix.mode.name }}

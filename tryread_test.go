@@ -24,6 +24,8 @@ package kcp
 
 import (
 	"bytes"
+	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +41,7 @@ func TestTryReadWithNotify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer sess.Close()
 
 	ready := make(chan struct{}, 1)
 	sess.SetReadNotify(func() {
@@ -80,15 +83,33 @@ func TestTryReadWithNotify(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sess.Close()
-	select {
-	case <-ready:
-	case <-time.After(time.Second):
-		t.Fatal("Close did not notify")
+	if err := sess.Close(); err != nil {
+		t.Fatal(err)
 	}
 	// Either the close itself or the closed socket's read error.
 	if _, err := sess.TryRead(buf); err == nil {
 		t.Fatalf("TryRead after Close: %v", err)
+	}
+}
+
+type readNotifyPacketConn struct{ recordingPacketConn }
+
+func (*readNotifyPacketConn) SetPacketReceiver(func([]byte, net.Addr, error)) {}
+
+func TestCloseCallsReadNotify(t *testing.T) {
+	s, err := NewConn3(1, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9}, nil, 0, 0, &readNotifyPacketConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var calls atomic.Int32
+	s.SetReadNotify(func() { calls.Add(1) })
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Close invoked read notification %d times, want 1", got)
 	}
 }
 
@@ -107,32 +128,27 @@ func TestConcurrentReadersNotifiedForBufferedData(t *testing.T) {
 		value byte
 		err   error
 	}
-	results := make(chan result, 2)
-	start := make(chan struct{})
-	for range 2 {
-		go func() {
-			<-start
+	results := make(chan result, 1)
+	go func() {
+		select {
+		case <-s.readEvent:
 			var b [1]byte
 			_, err := s.Read(b[:])
 			results <- result{value: b[0], err: err}
-		}()
-	}
-	close(start)
-	s.notifyReadEvent()
-
-	var seen [256]bool
-	for range 2 {
-		select {
-		case r := <-results:
-			if r.err != nil {
-				t.Fatal(r.err)
-			}
-			seen[r.value] = true
-		case <-time.After(time.Second):
-			t.Fatal("a reader remained blocked while buffered data was available")
+		case <-s.shutdown:
 		}
+	}()
+
+	var first [1]byte
+	if n, err := s.Read(first[:]); n != 1 || err != nil || first[0] != 'a' {
+		t.Fatalf("first read = (%d, %v, %q), want (1, nil, 'a')", n, err, first[0])
 	}
-	if !seen['a'] || !seen['b'] {
-		t.Fatalf("read bytes a=%t b=%t, want both", seen['a'], seen['b'])
+	select {
+	case r := <-results:
+		if r.err != nil || r.value != 'b' {
+			t.Fatalf("second read = (%q, %v), want ('b', nil)", r.value, r.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("remaining buffered data did not notify the reader")
 	}
 }

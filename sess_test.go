@@ -803,7 +803,9 @@ func TestCFBSendRecv(t *testing.T) {
 	defer cli.Close()
 	cli.SetWriteDelay(true)
 
-	randomEchoTest(t, cli, 100*1024*1024)
+	if err := randomEchoTest(t, cli, 100*1024*1024); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSalsa20SendRecv(t *testing.T) {
@@ -820,7 +822,9 @@ func TestSalsa20SendRecv(t *testing.T) {
 	defer cli.Close()
 	cli.SetWriteDelay(true)
 
-	randomEchoTest(t, cli, 100*1024*1024)
+	if err := randomEchoTest(t, cli, 100*1024*1024); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAEADSendRecv(t *testing.T) {
@@ -837,7 +841,9 @@ func TestAEADSendRecv(t *testing.T) {
 	defer cli.Close()
 	cli.SetWriteDelay(true)
 
-	randomEchoTest(t, cli, 100*1024*1024)
+	if err := randomEchoTest(t, cli, 100*1024*1024); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPlainTextSendRecv(t *testing.T) {
@@ -852,7 +858,9 @@ func TestPlainTextSendRecv(t *testing.T) {
 	defer cli.Close()
 	cli.SetWriteDelay(true)
 
-	randomEchoTest(t, cli, 100*1024*1024)
+	if err := randomEchoTest(t, cli, 100*1024*1024); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func Test1GBEcho(t *testing.T) {
@@ -870,7 +878,9 @@ func Test1GBEcho(t *testing.T) {
 	}
 	defer cli.Close()
 	cli.SetWriteDelay(true)
-	randomEchoTest(t, cli, 1*1024*1024*1024)
+	if err := randomEchoTest(t, cli, 1*1024*1024*1024); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func Test6GBEcho(t *testing.T) {
@@ -888,10 +898,34 @@ func Test6GBEcho(t *testing.T) {
 	}
 	defer cli.Close()
 	cli.SetWriteDelay(true)
-	randomEchoTest(t, cli, 6*1024*1024*1024)
+	if err := randomEchoTest(t, cli, 6*1024*1024*1024); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func randomEchoTest(t *testing.T, cli *UDPSession, N int64) {
+func runEchoWorkers(cli io.Closer, write, read func() error) error {
+	results := make(chan error, 2)
+	go func() { results <- write() }()
+	go func() { results <- read() }()
+
+	first := <-results
+	if first != nil {
+		if err := cli.Close(); err != nil {
+			<-results
+			return fmt.Errorf("%w; close session: %v", first, err)
+		}
+		<-results
+		return first
+	}
+	second := <-results
+	if second != nil {
+		return second
+	}
+	return nil
+}
+
+func randomEchoTest(t *testing.T, cli io.ReadWriteCloser, N int64) error {
+	t.Helper()
 	seed := time.Now().UnixNano()
 	writerSrc := mrand.NewSource(seed)
 	readerSrc := mrand.NewSource(seed)
@@ -899,8 +933,7 @@ func randomEchoTest(t *testing.T, cli *UDPSession, N int64) {
 	bytesSent := int64(0)
 	bytesReceived := int64(0)
 
-	// Writer goroutine
-	go func() {
+	write := func() error {
 		r := mrand.New(writerSrc)
 		lenRand := mrand.New(mrand.NewSource(seed + 1))
 		lastPrint := int64(0)
@@ -912,14 +945,15 @@ func randomEchoTest(t *testing.T, cli *UDPSession, N int64) {
 			}
 			payload := sndbuf[:length]
 			if _, err := r.Read(payload); err != nil {
-				t.Errorf("Random fill error: %v", err)
-				return
+				return fmt.Errorf("random fill: %w", err)
 			}
 
 			n, err := cli.Write(payload)
 			if err != nil {
-				t.Errorf("Write error: %v", err)
-				return
+				return fmt.Errorf("write: %w", err)
+			}
+			if n != len(payload) {
+				return fmt.Errorf("write: %w: got %d of %d bytes", io.ErrShortWrite, n, len(payload))
 			}
 			bytesSent += int64(n)
 			if bytesSent-lastPrint >= 1<<28 { // print every 256MB
@@ -927,42 +961,52 @@ func randomEchoTest(t *testing.T, cli *UDPSession, N int64) {
 				t.Logf("Sent %d%% (%d/%d bytes)", int(bytesSent*100/N), bytesSent, N)
 			}
 		}
-	}()
-
-	// Reader goroutine
-	r := mrand.New(readerSrc)
-	lenRand := mrand.New(mrand.NewSource(seed + 2))
-	lastPrint := int64(0)
-	rcvbuf := make([]byte, 1<<20)
-	expbuf := make([]byte, 1<<20)
-	for bytesReceived < N {
-		length := lenRand.Intn(1<<20) + 1 // Random length between 1 and 1MB
-		if bytesReceived+int64(length) > N {
-			length = int(N - bytesReceived)
-		}
-		buf := rcvbuf[:length]
-		n, err := cli.Read(buf)
-		if err != nil && err != io.EOF {
-			t.Fatalf("Read error: %v", err)
-		}
-		expected := expbuf[:n]
-		if _, err := r.Read(expected); err != nil {
-			t.Fatalf("Random fill error: %v", err)
-		}
-		if !bytes.Equal(buf[:n], expected) {
-			for i := range n {
-				if buf[i] != expected[i] {
-					t.Fatalf("Data mismatch at byte %d: got %v, want %v", bytesReceived+int64(i), buf[i], expected[i])
-				}
-			}
-			t.Fatalf("Data mismatch at byte %d", bytesReceived)
-		}
-		bytesReceived += int64(n)
-		if bytesReceived-lastPrint >= 1<<28 { // print every 256MB
-			lastPrint = bytesReceived
-			t.Logf("Received %d%% (%d/%d bytes)", int(bytesReceived*100/N), bytesReceived, N)
-		}
+		return nil
 	}
+
+	read := func() error {
+		r := mrand.New(readerSrc)
+		lenRand := mrand.New(mrand.NewSource(seed + 2))
+		lastPrint := int64(0)
+		rcvbuf := make([]byte, 1<<20)
+		expbuf := make([]byte, 1<<20)
+		for bytesReceived < N {
+			length := lenRand.Intn(1<<20) + 1
+			if bytesReceived+int64(length) > N {
+				length = int(N - bytesReceived)
+			}
+			buf := rcvbuf[:length]
+			n, err := cli.Read(buf)
+			if n == 0 {
+				if err != nil {
+					return fmt.Errorf("read: %w", err)
+				}
+				return fmt.Errorf("read: %w", io.ErrNoProgress)
+			}
+			expected := expbuf[:n]
+			if _, err := r.Read(expected); err != nil {
+				return fmt.Errorf("random fill: %w", err)
+			}
+			if !bytes.Equal(buf[:n], expected) {
+				for i := range n {
+					if buf[i] != expected[i] {
+						return fmt.Errorf("data mismatch at byte %d: got %v, want %v", bytesReceived+int64(i), buf[i], expected[i])
+					}
+				}
+				return fmt.Errorf("data mismatch at byte %d", bytesReceived)
+			}
+			bytesReceived += int64(n)
+			if err != nil && !(err == io.EOF && bytesReceived == N) {
+				return fmt.Errorf("read: %w", err)
+			}
+			if bytesReceived-lastPrint >= 1<<28 {
+				lastPrint = bytesReceived
+				t.Logf("Received %d%% (%d/%d bytes)", int(bytesReceived*100/N), bytesReceived, N)
+			}
+		}
+		return nil
+	}
+	return runEchoWorkers(cli, write, read)
 }
 
 func TestSendVector(t *testing.T) {
@@ -978,10 +1022,18 @@ func TestSendVector(t *testing.T) {
 	}
 	defer cli.Close()
 	cli.SetWriteDelay(false)
-	randomEchoVectorTest(t, cli)
+	if err := randomEchoVectorTest(t, cli, 100*1024*1024); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func randomEchoVectorTest(t *testing.T, cli *UDPSession) {
+type randomEchoVectorConn interface {
+	io.ReadWriteCloser
+	WriteBuffers([][]byte) (int, error)
+}
+
+func randomEchoVectorTest(t *testing.T, cli randomEchoVectorConn, N int64) error {
+	t.Helper()
 	seed := time.Now().UnixNano()
 	writerSrc := mrand.NewSource(seed)
 	readerSrc := mrand.NewSource(seed)
@@ -989,10 +1041,7 @@ func randomEchoVectorTest(t *testing.T, cli *UDPSession) {
 	bytesSent := int64(0)
 	bytesReceived := int64(0)
 
-	const N = 100 * 1024 * 1024
-
-	// Writer goroutine
-	go func() {
+	write := func() error {
 		r := mrand.New(writerSrc)
 		lenRand := mrand.New(mrand.NewSource(seed + 1))
 		lastPrint := 0
@@ -1009,8 +1058,8 @@ func randomEchoVectorTest(t *testing.T, cli *UDPSession) {
 			}
 
 			length2 := lenRand.Intn(1<<20) + 1 // Random length between 1 and 1MB
-			if bytesSent+int64(length2) > N {
-				length2 = int(N - bytesSent)
+			if bytesSent+int64(length1)+int64(length2) > N {
+				length2 = int(N - bytesSent - int64(length1))
 			}
 
 			sndbuf2 := make([]byte, length2)
@@ -1023,13 +1072,11 @@ func randomEchoVectorTest(t *testing.T, cli *UDPSession) {
 
 			n, err := cli.WriteBuffers(v)
 			if err != nil {
-				t.Errorf("Write error: %v", err)
-				return
+				return fmt.Errorf("write: %w", err)
 			}
 
 			if n != length1+length2 {
-				t.Errorf("Write length mismatch: got %v, want %v", n, length1+length2)
-				return
+				return fmt.Errorf("write: %w: got %d of %d bytes", io.ErrShortWrite, n, length1+length2)
 			}
 
 			bytesSent += int64(n)
@@ -1038,33 +1085,183 @@ func randomEchoVectorTest(t *testing.T, cli *UDPSession) {
 				t.Logf("Sent %d%% (%d/%d bytes)", percent, bytesSent, N)
 			}
 		}
-	}()
+		return nil
+	}
 
-	// Reader goroutine
-	r := mrand.New(readerSrc)
-	lenRand := mrand.New(mrand.NewSource(seed + 2))
-	lastPrint := 0
-	for bytesReceived < N {
-		length := lenRand.Intn(1<<20) + 1 // Random length between 1 and 1MB
-		if bytesReceived+int64(length) > N {
-			length = int(N - bytesReceived)
-		}
-		rcvbuf := make([]byte, length)
-		n, err := cli.Read(rcvbuf)
-		if err != nil && err != io.EOF {
-			t.Fatalf("Read error: %v", err)
-		}
-		for i := range n {
-			expectedByte := byte(r.Int())
-			if rcvbuf[i] != expectedByte {
-				t.Fatalf("Data mismatch at byte %d: got %v, want %v", bytesReceived+int64(i), rcvbuf[i], expectedByte)
+	read := func() error {
+		r := mrand.New(readerSrc)
+		lenRand := mrand.New(mrand.NewSource(seed + 2))
+		lastPrint := 0
+		for bytesReceived < N {
+			length := lenRand.Intn(1<<20) + 1
+			if bytesReceived+int64(length) > N {
+				length = int(N - bytesReceived)
+			}
+			rcvbuf := make([]byte, length)
+			n, err := cli.Read(rcvbuf)
+			if n == 0 {
+				if err != nil {
+					return fmt.Errorf("read: %w", err)
+				}
+				return fmt.Errorf("read: %w", io.ErrNoProgress)
+			}
+			for i := range n {
+				expectedByte := byte(r.Int())
+				if rcvbuf[i] != expectedByte {
+					return fmt.Errorf("data mismatch at byte %d: got %v, want %v", bytesReceived+int64(i), rcvbuf[i], expectedByte)
+				}
+			}
+			bytesReceived += int64(n)
+			if err != nil && !(err == io.EOF && bytesReceived == N) {
+				return fmt.Errorf("read: %w", err)
+			}
+			if percent := int(bytesReceived * 100 / N); percent >= lastPrint+10 {
+				lastPrint = percent
+				t.Logf("Received %d%% (%d/%d bytes)", percent, bytesReceived, N)
 			}
 		}
-		bytesReceived += int64(n)
-		if percent := int(bytesReceived * 100 / N); percent >= lastPrint+10 {
-			lastPrint = percent
-			t.Logf("Received %d%% (%d/%d bytes)", percent, bytesReceived, N)
+		return nil
+	}
+	return runEchoWorkers(cli, write, read)
+}
+
+type failingRandomEchoConn struct {
+	readErr, writeErr error
+	closed            chan struct{}
+	once              sync.Once
+}
+
+func (c *failingRandomEchoConn) Read([]byte) (int, error) {
+	select {
+	case <-c.closed:
+		return 0, io.ErrClosedPipe
+	default:
+	}
+	if c.readErr != nil {
+		return 0, c.readErr
+	}
+	<-c.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (c *failingRandomEchoConn) Write([]byte) (int, error) {
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+	<-c.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (c *failingRandomEchoConn) WriteBuffers([][]byte) (int, error) {
+	return c.Write(nil)
+}
+
+func (c *failingRandomEchoConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+func TestRandomEchoStopsOnIOError(t *testing.T) {
+	writeErr := errors.New("write failed")
+	for _, mode := range []struct {
+		name string
+		run  func(*testing.T, *failingRandomEchoConn) error
+	}{
+		{"stream", func(t *testing.T, c *failingRandomEchoConn) error { return randomEchoTest(t, c, 64) }},
+		{"vector", func(t *testing.T, c *failingRandomEchoConn) error { return randomEchoVectorTest(t, c, 64) }},
+	} {
+		for _, failure := range []struct {
+			name              string
+			readErr, writeErr error
+			want              error
+		}{
+			{name: "EOF", readErr: io.EOF, want: io.EOF},
+			{name: "write error", writeErr: writeErr, want: writeErr},
+		} {
+			t.Run(mode.name+"/"+failure.name, func(t *testing.T) {
+				c := &failingRandomEchoConn{readErr: failure.readErr, writeErr: failure.writeErr, closed: make(chan struct{})}
+				t.Cleanup(func() { c.Close() })
+				done := make(chan error, 1)
+				go func() { done <- mode.run(t, c) }()
+				select {
+				case err := <-done:
+					if !errors.Is(err, failure.want) {
+						t.Fatalf("got error %v, want %v", err, failure.want)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("echo workers did not stop after the I/O error")
+				}
+			})
 		}
+	}
+}
+
+type countingVectorEchoConn struct {
+	net.Conn
+	written, received, eofAt int
+}
+
+func (c *countingVectorEchoConn) Read(buffer []byte) (int, error) {
+	n, err := c.Conn.Read(buffer)
+	c.received += n
+	if err == nil && c.received == c.eofAt {
+		return n, io.EOF
+	}
+	return n, err
+}
+
+func (c *countingVectorEchoConn) WriteBuffers(buffers [][]byte) (int, error) {
+	total := 0
+	for _, buffer := range buffers {
+		if len(buffer) == 0 {
+			continue
+		}
+		n, err := c.Write(buffer)
+		total += n
+		c.written += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func TestRandomEchoCompleteWithEOF(t *testing.T) {
+	const size = 64
+	for _, mode := range []struct {
+		name   string
+		vector bool
+		run    func(*testing.T, *countingVectorEchoConn) error
+	}{
+		{name: "stream", run: func(t *testing.T, c *countingVectorEchoConn) error { return randomEchoTest(t, c, size) }},
+		{name: "vector", vector: true, run: func(t *testing.T, c *countingVectorEchoConn) error { return randomEchoVectorTest(t, c, size) }},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer server.Close()
+			defer client.Close()
+			if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			conn := &countingVectorEchoConn{Conn: client, eofAt: size}
+			echoDone := make(chan error, 1)
+			go func() {
+				_, err := io.Copy(server, server)
+				echoDone <- err
+			}()
+			if err := mode.run(t, conn); err != nil {
+				t.Fatal(err)
+			}
+			if mode.vector && conn.written != size {
+				t.Fatalf("wrote %d bytes, want %d", conn.written, size)
+			}
+			if err := client.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-echoDone; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -1186,23 +1383,26 @@ func TestParallel1024CLIENT_64BMSG_64CNT(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Add(1024)
-	for range 1024 {
-		go parallel_client(&wg, port)
+	for i := range 1024 {
+		go func() {
+			defer wg.Done()
+			if err := parallelClient(port); err != nil {
+				t.Errorf("client %d: %v", i, err)
+			}
+		}()
 	}
 	wg.Wait()
 }
 
-func parallel_client(wg *sync.WaitGroup, port int) (err error) {
+func parallelClient(port int) error {
 	block, _ := NewSalsa20BlockCrypt(pass)
 	cli, err := dialEcho(port, block)
 	if err != nil {
-		panic(err)
+		return err
 	}
 	defer cli.Close()
 
-	err = echo_tester(cli, 64, 64)
-	wg.Done()
-	return
+	return echo_tester(cli, 64, 64)
 }
 
 func BenchmarkEchoSpeed4K(b *testing.B) {
@@ -2300,7 +2500,9 @@ func TestGetOOBMaxSizeConcurrentSetMtu(t *testing.T) {
 
 func TestSetLoggerConcurrentWithKCPTrace(t *testing.T) {
 	sess := &UDPSession{kcp: NewKCP(1, nil)}
-	logger := logoutput_callback(func(string, ...any) {})
+	var calls atomic.Int32
+	logger := logoutput_callback(func(string, ...any) { calls.Add(1) })
+	sess.SetLogger(IKCP_LOG_ALL, logger)
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -2314,6 +2516,9 @@ func TestSetLoggerConcurrentWithKCPTrace(t *testing.T) {
 		sess.mutex.Unlock()
 	}
 	wg.Wait()
+	if kcpTrace && calls.Load() == 0 {
+		t.Fatal("debug trace did not invoke the logger")
+	}
 }
 
 func TestSendOOB_Errors(t *testing.T) {

@@ -113,26 +113,6 @@ func TestEntropyChacha8(t *testing.T) {
 	}
 }
 
-func TestSetEntropy(t *testing.T) {
-	// Save original entropy
-	orig := entropy
-	defer SetEntropy(orig)
-
-	// Set custom entropy
-	custom := NewEntropyChacha8()
-	SetEntropy(custom)
-
-	if entropy != custom {
-		t.Fatal("SetEntropy failed")
-	}
-
-	// Test fillRand with custom entropy
-	buf := make([]byte, 10)
-	fillRand(buf)
-	// We can't easily verify that the custom source provided the data, but we
-	// can verify that the call did not panic.
-}
-
 func TestFillRand(t *testing.T) {
 	buf := make([]byte, 100)
 	fillRand(buf)
@@ -162,7 +142,7 @@ func (m *mockReader) Read(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
-func TestSetEntropyMock(t *testing.T) {
+func TestSetEntropy(t *testing.T) {
 	orig := entropy
 	defer SetEntropy(orig)
 

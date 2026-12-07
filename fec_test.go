@@ -359,7 +359,7 @@ func TestFECDecodeVariablePacketSizes(t *testing.T) {
 	}
 
 	rnd := rand.New(rand.NewSource(42))
-	var totalLost, totalRecovered int
+	missing := make(map[[2]uint32][]byte)
 
 	feed := func(raw []byte) {
 		t.Helper()
@@ -370,28 +370,26 @@ func TestFECDecodeVariablePacketSizes(t *testing.T) {
 				t.Fatalf("recovered shard too small: %d", len(r))
 			}
 			sz := binary.LittleEndian.Uint16(r)
-			if int(sz) > len(r) {
+			if sz < 2 || int(sz) > len(r) {
 				t.Fatalf("invalid size %d for buffer len %d", sz, len(r))
 			}
 			payload := r[2:sz]
 			if len(payload) < minPayload {
 				t.Fatalf("payload shorter than expected: %d", len(payload))
 			}
-			if int(sz) != len(payload)+2 {
-				t.Fatalf("size field mismatch: got %d expect %d", sz, len(payload)+2)
-			}
-
 			groupID := binary.LittleEndian.Uint32(payload)
 			shardIdx := binary.LittleEndian.Uint32(payload[4:])
-			for i := 8; i < len(payload); i++ {
-				expected := byte((int(groupID) + int(shardIdx) + i) & 0xff)
-				if payload[i] != expected {
-					t.Fatalf("content mismatch: group %d shard %d offset %d got %d expect %d",
-						groupID, shardIdx, i-8, payload[i], expected)
-				}
+			key := [2]uint32{groupID, shardIdx}
+			want, ok := missing[key]
+			if !ok {
+				t.Fatalf("recovered unexpected or duplicate shard: group %d shard %d", groupID, shardIdx)
 			}
+			if !bytes.Equal(payload, want) {
+				t.Fatalf("recovered group %d shard %d: payload length %d, want %d, or content differs",
+					groupID, shardIdx, len(payload), len(want))
+			}
+			delete(missing, key)
 			defaultBufferPool.Put(r)
-			totalRecovered++
 		}
 	}
 
@@ -414,7 +412,7 @@ func TestFECDecodeVariablePacketSizes(t *testing.T) {
 			ps := encoder.encode(buf, uint32(rto))
 			t.Log("Encoded group", group, "shard", shard, "payloadLen", payloadLen, "parityShards", len(ps))
 			if _, drop := losses[shard]; drop {
-				totalLost++
+				missing[[2]uint32{uint32(group), uint32(shard)}] = bytes.Clone(payload)
 			} else {
 				feed(buf)
 			}
@@ -428,8 +426,8 @@ func TestFECDecodeVariablePacketSizes(t *testing.T) {
 		}
 	}
 
-	if totalRecovered != totalLost {
-		t.Fatalf("expected %d recoveries, got %d", totalLost, totalRecovered)
+	for key := range missing {
+		t.Errorf("missing recovered shard: group %d shard %d", key[0], key[1])
 	}
 }
 

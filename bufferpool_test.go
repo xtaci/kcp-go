@@ -62,23 +62,6 @@ func TestBufferPoolPutResetsLength(t *testing.T) {
 	}
 }
 
-func TestBufferPoolPutWrongSizeIgnored(t *testing.T) {
-	bp := newPacketBufferPool()
-
-	// Make a buffer with wrong capacity
-	wrongBuf := make([]byte, 100)
-
-	bp.Put(wrongBuf)
-
-	// Get should still return a buffer with maxPacketSize capacity
-	buf := bp.Get()
-
-	if cap(buf) != maxPacketSize {
-		t.Fatalf("pool accepted wrong-sized buffer; expected cap=%d, got %d", maxPacketSize, cap(buf))
-		return
-	}
-}
-
 func TestBufferPoolPutReturnsError(t *testing.T) {
 	bp := newPacketBufferPool()
 
@@ -88,10 +71,11 @@ func TestBufferPoolPutReturnsError(t *testing.T) {
 		t.Fatalf("expected nil error for correct size, got %v", err)
 	}
 
-	// 2. Incorrect size
-	wrongBuf := make([]byte, maxPacketSize+1)
-	if err := bp.Put(wrongBuf); err == nil {
-		t.Fatalf("expected error for wrong size, got nil")
+	// 2. Incorrect sizes
+	for _, size := range []int{100, maxPacketSize + 1} {
+		if err := bp.Put(make([]byte, size)); err != errBufferSizeMismatch {
+			t.Errorf("Put with capacity %d: got %v, want %v", size, err, errBufferSizeMismatch)
+		}
 	}
 }
 
