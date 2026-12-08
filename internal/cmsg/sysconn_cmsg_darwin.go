@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var errNoValidControlMessage = errors.New("no valid control message found")
+
 // buildSocketControlMessage packs aligned control-message headers and payloads.
 func buildSocketControlMessage(hdr []unix.Cmsghdr, data [][]byte) *[]byte {
 	if len(hdr) != len(data) {
@@ -97,7 +99,7 @@ func ParseControlMessage(data []byte) (netip.AddrInterface, error) {
 		}
 	}
 
-	return netip.AddrInterface{}, errors.New("no valid control message found")
+	return netip.AddrInterface{}, errNoValidControlMessage
 }
 
 // buildControlMessage selects the local source address and interface for a reply.
