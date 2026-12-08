@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var errNoValidControlMessage = errors.New("no valid control message found")
+
 const (
 	sizeofPtr        = int(unsafe.Sizeof(uintptr(0)))
 	sizeofWSACMSGHDR = int(unsafe.Sizeof(windows.WSACMSGHDR{}))
@@ -135,7 +137,7 @@ func ParseControlMessage(data []byte) (netip.AddrInterface, error) {
 		}
 	}
 
-	return netip.AddrInterface{}, errors.New("no valid control message found")
+	return netip.AddrInterface{}, errNoValidControlMessage
 }
 
 // buildControlMessage selects the local source address and interface for a reply.
