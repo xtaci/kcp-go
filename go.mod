@@ -3,18 +3,18 @@ module github.com/xtaci/kcp-go/v5
 go 1.26.2
 
 require (
-	github.com/emmansun/gmsm v0.45.5
+	github.com/emmansun/gmsm v0.45.6
 	github.com/juju/ratelimit v1.0.2
 	github.com/klauspost/reedsolomon v1.14.2
-	github.com/pion/transport/v5 v5.1.6
+	github.com/pion/transport/v5 v5.1.7
 	github.com/pkg/errors v0.9.1
-	github.com/puzpuzpuz/xsync/v4 v4.5.1
+	github.com/puzpuzpuz/xsync/v4 v4.5.2
 	github.com/stretchr/testify v1.12.1
 	github.com/xtaci/lossyconn v1.1.1
-	github.com/xtaci/xlib-go v1.0.6
-	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
+	github.com/xtaci/xlib-go v1.0.9
+	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
