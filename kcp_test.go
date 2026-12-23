@@ -449,3 +449,22 @@ func TestSetMtuRetainsBufferForQueuedOldMssSegment(t *testing.T) {
 		})
 	}
 }
+
+func TestAdvertisedWindowDoesNotWrap(t *testing.T) {
+	for _, tt := range []struct {
+		rcvwnd int
+		want   uint16
+	}{
+		{1024, 1024},
+		{65535, 65535},
+		{65536, 65535},
+		{65537, 65535},
+		{1 << 20, 65535},
+	} {
+		kcp := NewKCP(1, func([]byte, int) {})
+		kcp.WndSize(0, tt.rcvwnd)
+		if got := kcp.wnd_unused(); got != tt.want {
+			t.Errorf("receive window %d advertised as %d, want %d", tt.rcvwnd, got, tt.want)
+		}
+	}
+}
