@@ -1891,6 +1891,20 @@ func generateConv() (uint32, error) {
 	return convid, nil
 }
 
+// resolveUnspecified maps an empty or unspecified IP address to the loopback
+// address of the same family, using IPv4 for an empty one. Other addresses are
+// returned unchanged.
+func resolveUnspecified(ip net.IP) net.IP {
+	switch {
+	case len(ip) == 0, ip.Equal(net.IPv4zero):
+		return net.IPv4(127, 0, 0, 1)
+	case ip.Equal(net.IPv6unspecified):
+		return net.IPv6loopback
+	default:
+		return ip
+	}
+}
+
 // Dial connects to the remote address "raddr" on the network "udp" without encryption and FEC
 func Dial(raddr string) (net.Conn, error) {
 	return DialWithOptions(raddr, nil, 0, 0)
@@ -1904,6 +1918,9 @@ func Dial(raddr string) (net.Conn, error) {
 // dataShards and parityShards specify the numbers of data and parity shards,
 // respectively.
 //
+// If the host in raddr is empty or an unspecified IP address, as in ":80",
+// "0.0.0.0:80" or "[::]:80", the local system is assumed.
+//
 // See https://github.com/klauspost/reedsolomon for details.
 func DialWithOptions(raddr string, block BlockCrypt, dataShards, parityShards int) (*UDPSession, error) {
 	// network type detection
@@ -1911,6 +1928,10 @@ func DialWithOptions(raddr string, block BlockCrypt, dataShards, parityShards in
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+
+	// Replies come from a concrete address, and packets from any other source
+	// are dropped, so an unspecified address cannot be used as the peer.
+	remoteAddr.IP = resolveUnspecified(remoteAddr.IP)
 
 	convid, err := generateConv()
 	if err != nil {
