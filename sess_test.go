@@ -2920,6 +2920,38 @@ func TestUDPSessionKCPInputResumesUpdater(t *testing.T) {
 	waitForUpdaterCall(t, called)
 }
 
+// The reference C implementation can send zero-length messages.
+func TestUDPSessionSkipsZeroLengthMessages(t *testing.T) {
+	s := newUpdaterTestSession(func() {})
+	s.readEvent = make(chan struct{}, 1)
+	s.recvbuf = make([]byte, maxPacketSize)
+
+	for sn, payload := range []string{"", "", "ab", "", "c"} {
+		packet := updaterTestKCPPacket([]byte(payload))
+		binary.LittleEndian.PutUint32(packet[IKCP_SN_OFFSET:], uint32(sn))
+		s.kcpInput(packet)
+	}
+	if len(s.readEvent) != 1 {
+		t.Fatal("reader was not notified of data after a zero-length message")
+	}
+
+	var got []byte
+	buf := make([]byte, 16)
+	for {
+		n, err := s.TryRead(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		got = append(got, buf[:n]...)
+	}
+	if string(got) != "abc" {
+		t.Fatalf("read %q, want %q", got, "abc")
+	}
+}
+
 func TestUDPSessionFECInputResumesUpdater(t *testing.T) {
 	payload := []byte("fec input")
 	kcpPacket := updaterTestKCPPacket(payload)

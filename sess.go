@@ -329,6 +329,22 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 	return sess
 }
 
+// peekSizeLocked returns the size of the next message, or -1 if there is none.
+// Other KCP implementations can send zero-length messages. They carry nothing
+// for a stream reader, so they are dropped here; left at the head of the
+// receive queue, they would hide all later data. It must be called with s.mutex
+// held.
+func (s *UDPSession) peekSizeLocked() int {
+	size := s.kcp.PeekSize()
+	for size == 0 {
+		s.kcp.Recv(nil)
+		// Recv can schedule a window update.
+		s.resumeUpdate()
+		size = s.kcp.PeekSize()
+	}
+	return size
+}
+
 // readLocked copies data that is ready into b and reports whether there was
 // any. It must be called with s.mutex held.
 func (s *UDPSession) readLocked(b []byte) (int, bool) {
@@ -341,7 +357,7 @@ func (s *UDPSession) readLocked(b []byte) (int, bool) {
 		return n, true
 	}
 
-	size := s.kcp.PeekSize() // peek data size from kcp
+	size := s.peekSizeLocked() // peek data size from kcp
 	if size <= 0 {
 		return 0, false
 	}
@@ -395,7 +411,7 @@ func (s *UDPSession) checkReadState() error {
 	defer s.mutex.Unlock()
 
 	// Drain buffered input or KCP receive queue first, even after close or read error.
-	if s.input.Len() > 0 || s.kcp.PeekSize() > 0 {
+	if s.input.Len() > 0 || s.peekSizeLocked() > 0 {
 		return nil
 	}
 
@@ -1347,7 +1363,7 @@ func (s *UDPSession) kcpInput(data []byte) {
 
 	}
 
-	if s.kcp.PeekSize() > 0 {
+	if s.peekSizeLocked() > 0 {
 		s.notifyReadEvent()
 	}
 	if s.kcp.WaitSnd() < int(s.kcp.snd_wnd) {
@@ -1963,7 +1979,7 @@ func buffersEmpty(v [][]byte) bool {
 }
 
 func (s *UDPSession) notifyReadIfAvailableLocked() {
-	if s.input.Len() > 0 || s.kcp.PeekSize() > 0 {
+	if s.input.Len() > 0 || s.peekSizeLocked() > 0 {
 		s.notifyReadEvent()
 	}
 }
