@@ -152,3 +152,15 @@ func TestConcurrentReadersNotifiedForBufferedData(t *testing.T) {
 		t.Fatal("remaining buffered data did not notify the reader")
 	}
 }
+
+func TestSetReadNotifyNilRemovesCallback(t *testing.T) {
+	var s UDPSession
+	calls := 0
+	s.SetReadNotify(func() { calls++ })
+	s.callReadNotify()
+	s.SetReadNotify(nil)
+	s.callReadNotify()
+	if calls != 1 {
+		t.Fatalf("callback ran %d times, want 1", calls)
+	}
+}
