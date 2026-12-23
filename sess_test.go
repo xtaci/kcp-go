@@ -2406,6 +2406,61 @@ func waitForOOBLengths(t *testing.T, cli *UDPSession, observer *oobTestObserver,
 	}
 }
 
+// A late OOB packet of an earlier conversation from the same address must
+// neither replace the current session nor reach its handler.
+func TestOOBFromOtherConversation(t *testing.T) {
+	l, err := ListenWithOptions("127.0.0.1:0", nil, 10, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	cli, err := DialWithOptions(l.Addr().String(), nil, 10, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	if _, err := cli.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	l.SetDeadline(time.Now().Add(5 * time.Second))
+	srv, err := l.AcceptKCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	received := make(chan string, 2)
+	if err := srv.SetOOBHandler(func(b []byte) { received <- string(b) }); err != nil {
+		t.Fatal(err)
+	}
+
+	oobPacket := func(conv uint32, payload string) []byte {
+		packet := make([]byte, oobHeaderSize+len(payload))
+		cli.fecEncoder.encodeOOB(packet)
+		binary.LittleEndian.PutUint32(packet[fecPacketHeaderSize:], conv)
+		copy(packet[oobHeaderSize:], payload)
+		return packet
+	}
+
+	remoteAddr := srv.RemoteAddr()
+	l.dispatch(oobPacket(cli.GetConv()+1, "stale"), srv.laddr, srv.localAddr, remoteAddr)
+	if srv.isClosed() {
+		t.Fatal("OOB packet of another conversation closed the session")
+	}
+	srv.kcpInput(oobPacket(cli.GetConv()+1, "stale"))
+	l.dispatch(oobPacket(cli.GetConv(), "current"), srv.laddr, srv.localAddr, remoteAddr)
+
+	select {
+	case got := <-received:
+		if got != "current" {
+			t.Fatalf("handler received %q, want %q", got, "current")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not receive the OOB packet of its conversation")
+	}
+}
+
 func TestSetOOBHandler_Basic(t *testing.T) {
 	sess := new(UDPSession)
 	sess.kcp = NewKCP(1, func(buf []byte, size int) {})
