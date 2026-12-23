@@ -24,6 +24,7 @@ package kcp
 
 import (
 	"encoding/binary"
+	"math"
 	"time"
 )
 
@@ -782,9 +783,11 @@ func (kcp *KCP) Input(data []byte, pktType PacketType, ackNoDelay bool) int {
 	return 0
 }
 
+// wnd_unused returns the receive window to advertise. The header field is 16
+// bits wide, so larger windows are advertised as 65535.
 func (kcp *KCP) wnd_unused() uint16 {
 	if kcp.rcv_queue.Len() < int(kcp.rcv_wnd) {
-		return uint16(int(kcp.rcv_wnd) - kcp.rcv_queue.Len())
+		return uint16(min(int(kcp.rcv_wnd)-kcp.rcv_queue.Len(), math.MaxUint16))
 	}
 	return 0
 }
