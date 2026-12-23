@@ -2029,6 +2029,60 @@ func TestTimedSchedClose(t *testing.T) {
 	ts.Close()
 }
 
+func TestDialUnspecifiedAddress(t *testing.T) {
+	l, err := ListenWithOptions("127.0.0.1:0", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(conn, conn)
+		}
+	}()
+
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"", "0.0.0.0"} {
+		t.Run("host="+host, func(t *testing.T) {
+			conn, err := Dial(net.JoinHostPort(host, port))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if _, err := conn.Write([]byte("hello")); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 5)
+			if _, err := io.ReadFull(conn, buf); err != nil {
+				t.Fatalf("no reply: %v", err)
+			}
+		})
+	}
+}
+
+func TestResolveUnspecified(t *testing.T) {
+	for _, tt := range []struct{ in, want net.IP }{
+		{nil, net.IPv4(127, 0, 0, 1)},
+		{net.IPv4zero, net.IPv4(127, 0, 0, 1)},
+		{net.IPv4zero.To4(), net.IPv4(127, 0, 0, 1)},
+		{net.IPv6unspecified, net.IPv6loopback},
+		{net.IPv4(192, 0, 2, 1), net.IPv4(192, 0, 2, 1)},
+		{net.ParseIP("2001:db8::1"), net.ParseIP("2001:db8::1")},
+	} {
+		if got := resolveUnspecified(tt.in); !got.Equal(tt.want) {
+			t.Errorf("resolveUnspecified(%v) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestListenDial(t *testing.T) {
 	l, err := Listen("127.0.0.1:0")
 	if err != nil {
