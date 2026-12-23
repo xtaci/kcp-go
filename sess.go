@@ -1297,6 +1297,12 @@ func (s *UDPSession) kcpInput(data []byte) {
 	fecFlag := binary.LittleEndian.Uint16(data[4:])
 
 	if fecFlag == typeOOB {
+		// Drop packets that belong to another conversation.
+		if binary.LittleEndian.Uint32(data[fecPacketHeaderSize:]) != s.kcp.conv {
+			DefaultSnmp.addKCPInErrors(1)
+			return
+		}
+
 		DefaultSnmp.increaseOOBPackets()
 		if callback := s.callbackForOOB.Load(); callback != nil {
 			// Data layout: | FEC header (fecPacketHeaderSize) | conv (4B) | OOB payload |
@@ -1540,6 +1546,10 @@ func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr
 		hasConv = true
 		// Data layout: | FEC header (fecPacketHeaderSize) | conv (4B) | OOB payload |
 		conv = binary.LittleEndian.Uint32(data[fecPacketHeaderSize:])
+		// OOB packets have no sequence number. Use a non-zero one so that a
+		// late packet of an earlier conversation from the same address is not
+		// taken for a reset that replaces the current session.
+		sn = 1
 	default:
 		// packet without FEC
 		if len(data) < IKCP_OVERHEAD { // basic check for minimum kcp packet size
