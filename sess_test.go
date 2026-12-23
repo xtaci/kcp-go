@@ -697,6 +697,34 @@ func TestWriteDeadlineExpiresWhileWaitingForWriteGate(t *testing.T) {
 	}
 }
 
+// A writer queued behind the gate must leave writeEvent to the gate holder.
+func TestWriteGateWaiterDoesNotConsumeWriteEvent(t *testing.T) {
+	s := newRateLimitTestSession(nil)
+	<-s.writeGate
+
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := s.Write([]byte("x"))
+		writeDone <- err
+	}()
+
+	s.notifyWriteEvent()
+	time.Sleep(50 * time.Millisecond)
+	if len(s.writeEvent) != 1 {
+		t.Error("writer waiting for the gate consumed the write event")
+	}
+
+	s.writeGate <- struct{}{}
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Write did not proceed after the gate was released")
+	}
+}
+
 func TestCloseStopsSessionDeadlineTimers(t *testing.T) {
 	s, err := DialWithOptions("127.0.0.1:9", nil, 0, 0)
 	if err != nil {
