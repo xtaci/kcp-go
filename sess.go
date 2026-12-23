@@ -2018,8 +2018,13 @@ func (s *UDPSession) TryRead(b []byte) (int, error) {
 
 // SetReadNotify sets fn to be called whenever data may have become ready for
 // TryRead, and when the session closes or its socket fails. fn runs with the
-// session locked, so it must not block or call into the session.
+// session locked, so it must not block or call into the session. A nil fn
+// removes the callback.
 func (s *UDPSession) SetReadNotify(fn func()) {
+	if fn == nil {
+		s.readNotify.Store(nil)
+		return
+	}
 	s.readNotify.Store(&fn)
 }
 
