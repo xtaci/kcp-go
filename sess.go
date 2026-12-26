@@ -254,6 +254,11 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 	sess.readErrorCh = make(chan struct{})
 	sess.writeErrorCh = make(chan struct{})
 	sess.sender.postProcessCalls = libsync.NewQuit()
+	// The writes of a custom connection may block for any time, for example until
+	// a queue has room. Those of a UDP socket wait at most for its send buffer.
+	if _, ok := conn.(*net.UDPConn); !ok {
+		sess.sender.alone = sess.sendAlone // made once so sending does not allocate
+	}
 	sess.laddr = laddr
 	sess.localAddr = localAddr
 	sess.remoteAddr = remoteAddr
@@ -631,8 +636,10 @@ func (s *UDPSession) isClosed() bool {
 	}
 }
 
-// doClose stops producers and senders, then discards queued packets.
-func (s *UDPSession) doClose() {
+// doClose stops producers and senders, then discards queued packets. It closes the
+// connection if the session owns it, before it waits for the senders: this is what
+// ends a write that blocks.
+func (s *UDPSession) doClose() (err error) {
 	close(s.shutdown)
 	freeDeadline(s.readDeadline)
 	freeDeadline(s.writeDeadline)
@@ -645,11 +652,25 @@ func (s *UDPSession) doClose() {
 	s.mutex.Lock()
 	s.mutex.Unlock()
 
+	if pp, ok := s.conn.(PacketPusher); ok && s.l == nil {
+		pp.SetPacketReceiver(nil)
+	}
+	// Only closing the connection ends a write that blocks. A UDP socket is
+	// closed after the senders instead, which lets them finish their batch.
+	if s.ownConn && s.sender.alone != nil {
+		err = s.conn.Close()
+	}
+
 	s.sender.postProcessCalls.Wait()
 	s.discardSender()
 
+	if s.ownConn && s.sender.alone == nil {
+		err = s.conn.Close()
+	}
+
 	DefaultSnmp.decreaseCurrEstab()
 	s.callReadNotify()
+	return err
 }
 
 // release closes the session without unregistering it from its Listener.
@@ -661,12 +682,13 @@ func (s *UDPSession) release() error {
 	}
 	defer close(s.closeGate)
 
-	s.doClose()
-	return nil
+	return s.doClose()
 }
 
 // Close discards unsent data, clears deadlines, and closes the connection
-// without waiting for acknowledgments. It waits for active send processing.
+// without waiting for acknowledgments. It waits for active send processing. If the
+// caller owns the connection and a write to it blocks, Close waits for that write;
+// closing the connection first ends it.
 func (s *UDPSession) Close() error {
 	if s.l != nil {
 		// notify the listener that this session is closed
@@ -680,18 +702,7 @@ func (s *UDPSession) Close() error {
 	}
 	defer close(s.closeGate)
 
-	s.doClose()
-
-	if pp, ok := s.conn.(PacketPusher); ok {
-		pp.SetPacketReceiver(nil)
-	}
-
-	// client socket close
-	if s.ownConn {
-		return s.conn.Close()
-	}
-
-	return nil
+	return s.doClose()
 }
 
 // LocalAddr returns the local network address. The Addr returned is shared by all invocations of LocalAddr, so do not modify it.
@@ -906,7 +917,7 @@ func (s *UDPSession) Control(f func(conn net.PacketConn) error) error {
 	return f(s.conn)
 }
 
-// postProcess runs the outgoing packet pipeline for s on a shared worker.
+// postProcess runs the outgoing packet pipeline for s on a shared worker, or in sendAlone.
 // It runs the following stages sequentially for each packet:
 //  1. FEC encoding   — generate parity shards (Reed-Solomon)
 //  2. Encryption     — AEAD (e.g. AES-GCM) or CFB mode with CRC32
