@@ -446,9 +446,7 @@ func (enc *fecEncoder) encode(b []byte, rto uint32) [][]byte {
 	enc.shardCount++
 
 	// Track the maximum data shard length.
-	if sz > enc.maxSize {
-		enc.maxSize = sz
-	}
+	enc.maxSize = max(enc.maxSize, sz)
 
 	// Generate Reed-Solomon erasure codes once enough data shards are collected.
 	now := time.Now().UnixMilli()
