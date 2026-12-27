@@ -97,6 +97,9 @@ const (
 	// maximum packet size
 	maxPacketSize = 1500
 
+	// maximum packet size for sending, to avoid IP fragmentation
+	maxPacketSizeSent = 1472
+
 	// default sent packet size to avoid IP fragmentation
 	defaultPacketSizeSent = 1232
 
@@ -303,10 +306,9 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 	}
 
 	sess.kcp = NewKCP(conv, sess.output)
-	sess.SetMtu(defaultPacketSizeSent)
 
 	// Set Default MTU
-	if !sess.SetMtu(IKCP_MTU_DEF) {
+	if !sess.SetMtu(defaultPacketSizeSent) {
 		panic("Overhead too large")
 	}
 
@@ -761,7 +763,7 @@ func (s *UDPSession) SetWindowSize(sndwnd, rcvwnd int) {
 
 // SetMtu sets the maximum transmission unit, excluding the UDP header.
 func (s *UDPSession) SetMtu(mtu int) bool {
-	mtu = min(maxPacketSize, mtu)
+	mtu = min(maxPacketSizeSent, mtu)
 
 	mtu -= s.headerSize
 	if aead, ok := s.block.(*aeadCrypt); ok {
