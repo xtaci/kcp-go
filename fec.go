@@ -396,7 +396,7 @@ type (
 		// caches
 		shardCache     [][]byte
 		encodeCache    [][]byte
-		tsLatestPacket int64
+		tsLatestPacket atomic.Int64
 
 		// RS encoder
 		codec reedsolomon.Encoder
@@ -453,7 +453,7 @@ func (enc *fecEncoder) encode(b []byte, rto uint32) [][]byte {
 	// Generate Reed-Solomon erasure codes once enough data shards are collected.
 	now := time.Now().UnixMilli()
 	// record the time of the latest data packet
-	tsLastPacket := atomic.SwapInt64(&enc.tsLatestPacket, now)
+	tsLastPacket := enc.tsLatestPacket.Swap(now)
 
 	if enc.shardCount != enc.dataShards {
 		return nil
