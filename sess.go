@@ -94,8 +94,11 @@ const (
 	// Layout: FEC Packet Header | conv (4B) | OOB payload |
 	oobHeaderSize = fecPacketHeaderSize + convSize
 
-	// maximum packet size (IPv4)
-	maxPacketSize = 1472
+	// maximum packet size
+	maxPacketSize = 1500
+
+	// default sent packet size to avoid IP fragmentation
+	defaultPacketSizeSent = 1232
 
 	// minimum plaintext size for a KCP packet
 	minPlaintext = min(IKCP_OVERHEAD, oobHeaderSize)
@@ -300,6 +303,7 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 	}
 
 	sess.kcp = NewKCP(conv, sess.output)
+	sess.SetMtu(defaultPacketSizeSent)
 
 	// Set Default MTU
 	if !sess.SetMtu(IKCP_MTU_DEF) {
