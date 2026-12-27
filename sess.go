@@ -1817,6 +1817,15 @@ func ListenWithOptions(laddr string, block BlockCrypt, dataShards, parityShards 
 
 // ServeConn serves the KCP protocol over a single packet connection.
 // Packets with a nil source address or a nil *net.UDPAddr are ignored.
+//
+// The conn MUST NOT block on I/O operations, as it is used in a
+// non-blocking context. When the socket is busy:
+//   - a regular conn should return (0, nil);
+//   - a [batch.Conn] should return (len(ms), nil).
+//
+// Either return indicates the write was attempted but the datagrams may
+// have been dropped, which emulates datagram loss; KCP retransmits the
+// lost segments.
 func ServeConn(block BlockCrypt, dataShards, parityShards int, conn net.PacketConn) (*Listener, error) {
 	return serveConn(block, dataShards, parityShards, conn, false)
 }
@@ -1958,6 +1967,15 @@ func DialWithOptions(raddr string, block BlockCrypt, dataShards, parityShards in
 
 // NewConn4 establishes a session that speaks KCP over a packet connection.
 // raddr must be a non-nil net.Addr. Packets with a nil source address are ignored.
+//
+// The conn MUST NOT block on I/O operations, as it is used in a
+// non-blocking context. When the socket is busy:
+//   - a regular conn should return (0, nil);
+//   - a [batch.Conn] should return (len(ms), nil).
+//
+// Either return indicates the write was attempted but the datagrams may
+// have been dropped, which emulates datagram loss; KCP retransmits the
+// lost segments.
 func NewConn4(convid uint32, raddr net.Addr, block BlockCrypt, dataShards, parityShards int, ownConn bool, conn net.PacketConn) (*UDPSession, error) {
 	if !isValidAddr(raddr) {
 		return nil, errors.New("invalid remote address")
@@ -1968,6 +1986,15 @@ func NewConn4(convid uint32, raddr net.Addr, block BlockCrypt, dataShards, parit
 
 // NewConn3 establishes a session that speaks KCP over a packet connection.
 // raddr must be a non-nil net.Addr. Packets with a nil source address are ignored.
+//
+// The conn MUST NOT block on I/O operations, as it is used in a
+// non-blocking context. When the socket is busy:
+//   - a regular conn should return (0, nil);
+//   - a [batch.Conn] should return (len(ms), nil).
+//
+// Either return indicates the write was attempted but the datagrams may
+// have been dropped, which emulates datagram loss; KCP retransmits the
+// lost segments.
 //
 // TODO: Remove this function in the future. It is redundant with NewConn4, which provides the same functionality with an additional `ownConn` parameter to indicate whether the connection is owned by the caller or not.
 //
@@ -1982,6 +2009,15 @@ func NewConn3(convid uint32, raddr net.Addr, block BlockCrypt, dataShards, parit
 
 // NewConn2 establishes a session that speaks KCP over a packet connection.
 // raddr must be a non-nil net.Addr. Packets with a nil source address are ignored.
+//
+// The conn MUST NOT block on I/O operations, as it is used in a
+// non-blocking context. When the socket is busy:
+//   - a regular conn should return (0, nil);
+//   - a [batch.Conn] should return (len(ms), nil).
+//
+// Either return indicates the write was attempted but the datagrams may
+// have been dropped, which emulates datagram loss; KCP retransmits the
+// lost segments.
 func NewConn2(raddr net.Addr, block BlockCrypt, dataShards, parityShards int, conn net.PacketConn) (*UDPSession, error) {
 	if !isValidAddr(raddr) {
 		return nil, errors.New("invalid remote address")
@@ -1997,6 +2033,15 @@ func NewConn2(raddr net.Addr, block BlockCrypt, dataShards, parityShards int, co
 
 // NewConn establishes a session that speaks KCP over a packet connection.
 // Packets with a source address other than a non-nil *net.UDPAddr are ignored.
+//
+// The conn MUST NOT block on I/O operations, as it is used in a
+// non-blocking context. When the socket is busy:
+//   - a regular conn should return (0, nil);
+//   - a [batch.Conn] should return (len(ms), nil).
+//
+// Either return indicates the write was attempted but the datagrams may
+// have been dropped, which emulates datagram loss; KCP retransmits the
+// lost segments.
 func NewConn(raddr string, block BlockCrypt, dataShards, parityShards int, conn net.PacketConn) (*UDPSession, error) {
 	remoteAddr, err := net.ResolveUDPAddr("udp", raddr)
 	if err != nil {
