@@ -720,7 +720,7 @@ func TestFECRTOAndSkipParity(t *testing.T) {
 	}
 
 	// Simulate an interval longer than the RTO without waiting in real time.
-	enc.tsLatestPacket -= int64(rto) + 1
+	enc.tsLatestPacket.Add(-(int64(rto) + 1))
 
 	// Packet 5 (Trigger parity check -> should skip)
 	p5 := make([]byte, 100)
