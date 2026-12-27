@@ -25,6 +25,7 @@
 package kcp
 
 import (
+	"encoding/binary"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -102,5 +103,38 @@ func TestNewSnmpCurrEstabIsolation(t *testing.T) {
 	}
 	if got := atomic.LoadUint64(&snmp.MaxConn); got != want {
 		t.Fatalf("snmp.MaxConn dropped after decrease: %d, want %d", got, want)
+	}
+}
+
+// TestFECShardMinTracksOldestShardSet checks that FECShardMin reports the
+// oldest shard set still held by the decoder, not the newest one seen.
+func TestFECShardMinTracksOldestShardSet(t *testing.T) {
+	decoder := newFECDecoder(3, 1)
+	packet := make(fecPacket, fecHeaderSize+2)
+	binary.LittleEndian.PutUint16(packet[4:], typeData)
+
+	// One packet into shard sets 2, 1 and 3, in that order. Each set needs
+	// three packets to complete, so all three stay in the decoder.
+	for _, seq := range []uint32{8, 4, 12} {
+		binary.LittleEndian.PutUint32(packet, seq)
+		decoder.decode(packet)
+	}
+
+	defer func() {
+		for _, shard := range decoder.shardSet {
+			for shard.Len() > 0 {
+				defaultBufferPool.Put(shard.Pop())
+			}
+		}
+	}()
+
+	if got := len(decoder.shardSet); got != 3 {
+		t.Fatalf("decoder holds %d shard sets, want 3", got)
+	}
+	if got := atomic.LoadUint64(&DefaultSnmp.FECShardSet); got != 3 {
+		t.Fatalf("FECShardSet = %d, want 3", got)
+	}
+	if got := atomic.LoadUint64(&DefaultSnmp.FECShardMin); got != 1 {
+		t.Fatalf("FECShardMin = %d, want 1, the oldest shard set", got)
 	}
 }
