@@ -30,6 +30,7 @@ import (
 	"crypto/sha1"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"log/slog"
 	"math"
@@ -3192,5 +3193,142 @@ func TestUDPSessionResetRTODoesNotWakeSuspendedUpdater(t *testing.T) {
 
 	if !s.updaterSuspended.Load() {
 		t.Fatal("ResetRTO unexpectedly woke the idle updater")
+	}
+}
+
+// largestPacket is the largest packet that versions before v5.7.3 send.
+const largestPacket = 1500
+
+// packetOfSize returns the first data packet of conversation 1 as it is on the wire,
+// and its data.
+func packetOfSize(size int, block BlockCrypt, fec bool) (packet, data []byte) {
+	header, tail := 0, 0
+	switch block := block.(type) {
+	case nil:
+	case *aeadCrypt:
+		header, tail = block.NonceSize(), block.Overhead()
+	default:
+		header = cryptHeaderSize
+	}
+
+	packet = make([]byte, size-tail, size)
+	body := packet[header:]
+	if fec {
+		binary.LittleEndian.PutUint16(body[4:], typeData)
+		binary.LittleEndian.PutUint16(body[fecHeaderSize:], uint16(len(body)-fecHeaderSize))
+		body = body[fecPacketHeaderSize:]
+	}
+	data = body[IKCP_OVERHEAD:]
+	for i := range data {
+		data[i] = byte(i)
+	}
+	data = bytes.Clone(data)
+	binary.LittleEndian.PutUint32(body, 1)
+	body[4] = IKCP_CMD_PUSH
+	binary.LittleEndian.PutUint16(body[6:], IKCP_WND_RCV)
+	binary.LittleEndian.PutUint32(body[20:], uint32(len(data)))
+
+	switch block := block.(type) {
+	case nil:
+	case *aeadCrypt:
+		nonce := packet[:header]
+		packet = block.Seal(nonce, nonce, packet[header:], nil)
+	default:
+		binary.LittleEndian.PutUint32(packet[nonceSize:], crc32.ChecksumIEEE(packet[cryptHeaderSize:]))
+		block.Encrypt(packet, packet)
+	}
+	return packet, data
+}
+
+// TestReceiveLargestPacket verifies that the largest packets of older versions arrive.
+func TestReceiveLargestPacket(t *testing.T) {
+	salsa20, err := NewSalsa20BlockCrypt(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aesGCM, err := NewAESGCMCrypt(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := []struct {
+		name  string
+		block BlockCrypt
+	}{{"plain", nil}, {"salsa20", salsa20}, {"aes-gcm", aesGCM}}
+
+	for _, crypt := range blocks {
+		for _, fec := range []bool{false, true} {
+			for _, socket := range []string{"udp", "wildcard", "custom"} {
+				for _, listener := range []bool{true, false} {
+					name := fmt.Sprintf("%s/fec=%v/%s/listener=%v", crypt.name, fec, socket, listener)
+					t.Run(name, func(t *testing.T) {
+						testReceiveLargestPacket(t, crypt.block, fec, socket, listener)
+					})
+				}
+			}
+		}
+	}
+}
+
+func testReceiveLargestPacket(t *testing.T, block BlockCrypt, fec bool, socket string, listener bool) {
+	listen := func(host string) net.PacketConn {
+		conn, err := net.ListenPacket("udp4", host+":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	host := "127.0.0.1"
+	if socket == "wildcard" {
+		host = ""
+	}
+	conn, peer := listen(host), listen("127.0.0.1")
+	addr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: conn.LocalAddr().(*net.UDPAddr).Port}
+	if socket == "custom" {
+		conn = struct{ net.PacketConn }{conn}
+	}
+	dataShards, parityShards := 0, 0
+	if fec {
+		dataShards, parityShards = 10, 3
+	}
+	packet, data := packetOfSize(largestPacket, block, fec)
+	if len(packet) != largestPacket {
+		t.Fatalf("the packet has %d bytes", len(packet))
+	}
+
+	accept := func() (*UDPSession, error) {
+		return NewConn3(1, peer.LocalAddr(), block, dataShards, parityShards, conn)
+	}
+	if listener {
+		l, err := ServeConn(block, dataShards, parityShards, conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		l.SetDeadline(time.Now().Add(2 * time.Second))
+		accept = l.AcceptKCP
+		if _, err := peer.WriteTo(packet, addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if !listener {
+		if _, err := peer.WriteTo(packet, addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s.SetReadDeadline(time.Now().Add(2 * time.Second))
+	got := make([]byte, 2*largestPacket)
+	n, err := s.Read(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got[:n], data) {
+		t.Fatalf("received %d bytes, sent %d, or they differ", n, len(data))
 	}
 }
