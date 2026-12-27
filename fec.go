@@ -219,7 +219,6 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 				dec.flagCache = make([]bool, dec.shardSize)
 				dec.paws = 0xffffffff / uint32(dec.shardSize) * uint32(dec.shardSize)
 				dec.newestShardId = in.seqid() / uint32(dec.shardSize)
-				DefaultSnmp.storeFECShardMin(dec.newestShardId)
 				//log.Println("autotune to :", dec.dataShards, dec.parityShards)
 			}
 			// reset shouldTune flag regardless of whether parameters changed
@@ -244,7 +243,6 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 			shard.elements = make([]fecPacket, 0, dec.dataShards)
 		}
 		dec.shardSet[shardId] = shard
-		DefaultSnmp.increaseFECShardSet()
 	}
 
 	// ignore duplicate packets
@@ -265,7 +263,6 @@ func (dec *fecDecoder) decode(in fecPacket) [][]byte {
 	// update the newest shard id
 	if _itimediff(shardId*uint32(dec.shardSize), dec.newestShardId*uint32(dec.shardSize)) > 0 {
 		dec.newestShardId = shardId
-		DefaultSnmp.storeFECShardMin(dec.newestShardId)
 	}
 
 	// try to discard shard sets that are too old
@@ -364,18 +361,28 @@ func (dec *fecDecoder) getShardId(seqid uint32) uint32 {
 	return seqid / uint32(dec.shardSize)
 }
 
-// discardShards removes shards that are too old from the shardSet
+// discardShards removes shards that are too old from the shardSet, and reports
+// the size of the remaining set together with its oldest shard id.
 func (dec *fecDecoder) discardShards() {
+	var minShardId uint32
+	var haveMin bool
+
 	for shardId, shard := range dec.shardSet {
 		// discard shards that are too old
 		if _itimediff(dec.newestShardId*uint32(dec.shardSize), shardId*uint32(dec.shardSize)) > maxShardSets*int32(dec.shardSize) {
-			//println("flushing shard", shardId, "minShardId", dec.minShardId, _itimediff(dec.minShardId, shardId))
 			dec.recycleShard(shard)
 			delete(dec.shardSet, shardId)
+			continue
+		}
+
+		if !haveMin || _itimediff(shardId*uint32(dec.shardSize), minShardId*uint32(dec.shardSize)) < 0 {
+			minShardId = shardId
+			haveMin = true
 		}
 	}
 
 	DefaultSnmp.storeFECShardSet(len(dec.shardSet))
+	DefaultSnmp.storeFECShardMin(minShardId)
 }
 
 type (

@@ -131,10 +131,6 @@ func (snmp *Snmp) increaseFECParityShards() {
 	atomic.AddUint64(&snmp.FECParityShards, 1)
 }
 
-func (snmp *Snmp) increaseFECShardSet() {
-	atomic.AddUint64(&snmp.FECShardSet, 1)
-}
-
 func (snmp *Snmp) storeFECShardSet(val int) {
 	atomic.StoreUint64(&snmp.FECShardSet, uint64(val))
 }

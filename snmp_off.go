@@ -50,7 +50,6 @@ func (*Snmp) increaseFECFullShardSet()         {}
 func (*Snmp) addFECRecovered(delta int)        {}
 func (*Snmp) increaseFECErrs()                 {}
 func (*Snmp) increaseFECParityShards()         {}
-func (*Snmp) increaseFECShardSet()             {}
 func (*Snmp) storeFECShardSet(val int)         {}
 func (*Snmp) storeFECShardMin(v uint32)        {}
 func (*Snmp) storeRingBufferSndQueue(val int)  {}
