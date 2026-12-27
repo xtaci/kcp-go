@@ -36,7 +36,6 @@ import (
 const senderBudget = 4 * maxBatchSize
 
 type sender struct {
-	alone            func()        // s.sendAlone if writes may block for long, so that no shared worker does them
 	running          atomic.Bool   // scheduling claim: queued or being processed
 	postProcessCalls *libsync.Quit // tracks postProcess calls so Close can wait for them
 	queue            sendQueue     // packets waiting for postProcess
@@ -44,7 +43,6 @@ type sender struct {
 
 // senderQueue holds the sessions with packets waiting for postProcess. A fixed
 // set of workers serves every session, so an idle session holds no goroutine.
-// Sessions whose writes may block for long use sendAlone instead.
 // sender.running holds one scheduling claim per session, covering both queued
 // and processing work. head avoids shifting entries after each dequeue.
 var senderQueue struct {
@@ -119,39 +117,8 @@ func (s *UDPSession) kickSender() {
 	// A worker holding the claim will either process it or arrange another
 	// pass; otherwise this producer claims and schedules the session.
 	if !s.isClosed() && s.claimSender() {
-		if s.sender.alone != nil {
-			go s.sender.alone()
-		} else {
-			senderEnqueue(s)
-		}
+		senderEnqueue(s)
 	}
-}
-
-// sendAlone does the work of a sendWorker for a single claimed session, until it
-// has no more packets. A write that blocks then only holds up this session.
-func (s *UDPSession) sendAlone() {
-	w := txWorkers.Get().(*txWorker)
-	for s.serveSender(w) {
-	}
-	txWorkers.Put(w)
-}
-
-// serveSender processes packets of a claimed session within its budget. It returns
-// true if more packets remain, and the session is still claimed then.
-func (s *UDPSession) serveSender(w *txWorker) (more bool) {
-	// Admission through postProcessCalls closes the race with Close: either
-	// this pass is registered and Close waits for it, or Add rejects it.
-	if s.isClosed() || !s.sender.postProcessCalls.Add(1) {
-		return s.finishSender()
-	}
-
-	more = s.postProcess(w)
-	s.sender.postProcessCalls.Done()
-	if more && !s.isClosed() {
-		return true
-	}
-	// Release the claim and check for work that arrived during handoff.
-	return s.finishSender()
 }
 
 // claimSender changes the session from idle to queued-or-running.
@@ -244,9 +211,23 @@ func sendWorker() {
 		}
 		senderQueue.mutex.Unlock()
 
-		if s.serveSender(w) {
+		// Admission through postProcessCalls closes the race with Close: either
+		// this pass is registered and Close waits for it, or Add rejects it.
+		if s.isClosed() || !s.sender.postProcessCalls.Add(1) {
+			s.finishSender()
+			continue
+		}
+
+		more := s.postProcess(w)
+		s.sender.postProcessCalls.Done()
+		if more && !s.isClosed() {
 			// Keep the claim while moving the session to the queue's tail,
 			// giving other sessions a turn after this worker's budget.
+			senderEnqueue(s)
+			continue
+		}
+		// Release the claim and check for work that arrived during handoff.
+		if s.finishSender() {
 			senderEnqueue(s)
 		}
 	}
