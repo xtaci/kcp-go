@@ -1240,7 +1240,7 @@ func TestFECDecoderAutoTunesConfigurationMatrix(t *testing.T) {
 func feedRandomFECGroup(t *testing.T, encoder *fecEncoder, decoder *fecDecoder, seed int64) {
 	t.Helper()
 	rng := rand.New(rand.NewSource(seed))
-	encoder.tsLatestPacket = time.Now().UnixMilli()
+	encoder.tsLatestPacket.Store(time.Now().UnixMilli())
 	packets := make([]fecPacket, 0, encoder.shardSize)
 	for range encoder.dataShards {
 		packet := make(fecPacket, fecPacketHeaderSize+32)
@@ -1337,7 +1337,7 @@ func feedFECGroupWithDuplicate(t *testing.T, encoder *fecEncoder, decoder *fecDe
 // duplicating indexed shards; -1 disables the corresponding mutation.
 func feedFECGroupWithMutations(t *testing.T, encoder *fecEncoder, decoder *fecDecoder, dropDataShard, dropParityShard, duplicateDataShard int) {
 	t.Helper()
-	encoder.tsLatestPacket = time.Now().UnixMilli()
+	encoder.tsLatestPacket.Store(time.Now().UnixMilli())
 	for dataShard := range encoder.dataShards {
 		packet := make([]byte, fecPacketHeaderSize+32)
 		parity := encoder.encode(packet, ^uint32(0))
