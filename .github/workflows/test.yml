@@ -59,6 +59,21 @@ jobs:
       - name: Test batch selection and wildcard replies
         run: go test -race -count=1 -tags "${{ matrix.mode.tags }}" -run '^(TestBatchBuildTag|TestWildcardListenerReplySource)$' .
 
+  linux-32-bit:
+    name: Linux 32 bits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run tests
+        env:
+          GOARCH: '386'
+        # lossyconn itself does not work on 32-bit systems.
+        run: go test -short -skip '^TestLossyConn$' ./...
+
   macos-batch:
     name: macOS batch
     runs-on: macos-latest
