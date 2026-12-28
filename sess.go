@@ -197,6 +197,10 @@ type (
 		// Store are performed under mutex; resumeUpdate() uses an atomic compare-and-swap.
 		updaterSuspended atomic.Bool
 
+		// nextUpdate is when the suspended loop would have run next. It is set before
+		// updaterSuspended, and read after resumeUpdate() has cleared that.
+		nextUpdate time.Time
+
 		// ratelimit buckets
 		bucket atomic.Pointer[ratelimit.Bucket]
 
@@ -1047,6 +1051,7 @@ func (s *UDPSession) update() {
 		// A full flush clears pending ACKs and probes. Keep updating when the
 		// remote window is closed so window probing continues.
 		if waitsnd == 0 && s.kcp.rmt_wnd > 0 {
+			s.nextUpdate = time.Now().Add(time.Duration(interval) * time.Millisecond)
 			s.updaterSuspended.Store(true)
 			s.mutex.Unlock()
 			return
@@ -1061,15 +1066,16 @@ func (s *UDPSession) update() {
 	}
 }
 
-// resumeUpdate re-arms the periodic update loop if it is suspended. The
-// compare-and-swap ensures that only one caller schedules the loop.
+// resumeUpdate re-arms the periodic update loop if it is suspended. The loop
+// keeps its interval, so that ACKs are still collected. The compare-and-swap
+// ensures that only one caller schedules the loop.
 func (s *UDPSession) resumeUpdate() {
 	if s.updaterSuspended.CompareAndSwap(true, false) {
 		fn := s.updateFn
 		if fn == nil {
 			fn = s.update
 		}
-		SystemTimedSched.Put(fn, time.Now())
+		SystemTimedSched.Put(fn, s.nextUpdate)
 	}
 }
 
