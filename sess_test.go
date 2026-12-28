@@ -2919,6 +2919,36 @@ func TestUDPSessionResumeUpdateRestartsUpdateLoop(t *testing.T) {
 	}
 }
 
+// The updater of a session that only receives is suspended after each run. It must
+// still collect ACKs, and not send one packet for each packet received.
+func TestUDPSessionResumeUpdateCollectsAcks(t *testing.T) {
+	const (
+		packets  = 100
+		interval = 20 * time.Millisecond
+	)
+	sent := 0 // guarded by s.mutex
+	s := newUpdaterTestSession(nil)
+	s.kcp = NewKCP(1, func([]byte, int) { sent++ })
+	s.kcp.NoDelay(1, int(interval/time.Millisecond), 0, 1)
+	s.kcp.WndSize(packets, packets)
+	s.update()
+
+	start := time.Now()
+	for sn := range uint32(packets) {
+		packet := updaterTestKCPPacket([]byte("x"))
+		binary.LittleEndian.PutUint32(packet[IKCP_SN_OFFSET:], sn)
+		s.kcpInput(packet)
+		time.Sleep(time.Millisecond)
+	}
+
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	// The scheduler may run an update up to schedSlack early.
+	if most := 2 + int(time.Since(start)/(interval-schedSlack)); sent == 0 || sent > most {
+		t.Fatalf("sent %d packets to acknowledge %d, want 1 to %d", sent, packets, most)
+	}
+}
+
 func TestUDPSessionReadResumesUpdaterOnlyWhenReadingFromKCP(t *testing.T) {
 	var calls atomic.Int32
 	called := make(chan struct{}, 1)
