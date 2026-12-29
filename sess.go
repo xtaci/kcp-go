@@ -1820,7 +1820,7 @@ func ListenWithOptions(laddr string, block BlockCrypt, dataShards, parityShards 
 //
 // The conn MUST NOT block on I/O operations, as it is used in a
 // non-blocking context. When the socket is busy:
-//   - a regular conn should return (0, nil);
+//   - a regular conn should return (len(p), nil);
 //   - a [batch.Conn] should return (len(ms), nil).
 //
 // Either return indicates the write was attempted but the datagrams may
@@ -1970,7 +1970,7 @@ func DialWithOptions(raddr string, block BlockCrypt, dataShards, parityShards in
 //
 // The conn MUST NOT block on I/O operations, as it is used in a
 // non-blocking context. When the socket is busy:
-//   - a regular conn should return (0, nil);
+//   - a regular conn should return (len(p), nil);
 //   - a [batch.Conn] should return (len(ms), nil).
 //
 // Either return indicates the write was attempted but the datagrams may
@@ -1989,7 +1989,7 @@ func NewConn4(convid uint32, raddr net.Addr, block BlockCrypt, dataShards, parit
 //
 // The conn MUST NOT block on I/O operations, as it is used in a
 // non-blocking context. When the socket is busy:
-//   - a regular conn should return (0, nil);
+//   - a regular conn should return (len(p), nil);
 //   - a [batch.Conn] should return (len(ms), nil).
 //
 // Either return indicates the write was attempted but the datagrams may
@@ -2012,7 +2012,7 @@ func NewConn3(convid uint32, raddr net.Addr, block BlockCrypt, dataShards, parit
 //
 // The conn MUST NOT block on I/O operations, as it is used in a
 // non-blocking context. When the socket is busy:
-//   - a regular conn should return (0, nil);
+//   - a regular conn should return (len(p), nil);
 //   - a [batch.Conn] should return (len(ms), nil).
 //
 // Either return indicates the write was attempted but the datagrams may
@@ -2036,7 +2036,7 @@ func NewConn2(raddr net.Addr, block BlockCrypt, dataShards, parityShards int, co
 //
 // The conn MUST NOT block on I/O operations, as it is used in a
 // non-blocking context. When the socket is busy:
-//   - a regular conn should return (0, nil);
+//   - a regular conn should return (len(p), nil);
 //   - a [batch.Conn] should return (len(ms), nil).
 //
 // Either return indicates the write was attempted but the datagrams may
